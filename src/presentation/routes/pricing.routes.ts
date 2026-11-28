@@ -1,12 +1,22 @@
 import { Router } from 'express';
 import { PricingController } from '../controllers/PricingController.js';
-import { authenticateAdmin } from '../middlewares/auth.middleware.js';
+import { PriceSyncController } from '../controllers/PriceSyncController.js';
+import { authenticateAdmin, requireAdminRoles } from '../middlewares/auth.middleware.js';
+import { AdminRole } from '../../shared/types.js';
 
 const router = Router();
 
 router.get('/model/:modelId', authenticateAdmin, PricingController.getPricingRuleForModel);
 router.put('/model/:modelId', authenticateAdmin, PricingController.updatePricingRule);
 router.get('/history/:modelId', authenticateAdmin, PricingController.getPricingHistory);
+
+// Turncash price check: scan turncash.in now, compare every phone price, update the chosen ones
+const priceAdmin = [authenticateAdmin, requireAdminRoles(AdminRole.ADMIN)];
+router.post('/turncash/scan', ...priceAdmin, PriceSyncController.scan);
+router.get('/turncash/syncs', ...priceAdmin, PriceSyncController.list);
+router.get('/turncash/syncs/:id', ...priceAdmin, PriceSyncController.get);
+router.post('/turncash/syncs/:id/apply', ...priceAdmin, PriceSyncController.apply);
+router.post('/turncash/syncs/:id/undo', ...priceAdmin, PriceSyncController.undo);
 
 export default router;
 
