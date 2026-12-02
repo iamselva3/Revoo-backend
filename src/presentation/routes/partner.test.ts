@@ -254,6 +254,27 @@ describe('Pickup partner app', () => {
       expect(res.body.data.difference).toBeGreaterThanOrEqual(0);
     });
 
+    test('valid warranty without a bill drops stale deviceAge so phone age is not stacked', async () => {
+      const withoutAge = await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/price`)).send({
+        condition: {
+          ...customerAnswers,
+          basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: true },
+          hasValidBill: false,
+        },
+      });
+      const withStaleAge = await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/price`)).send({
+        condition: {
+          ...customerAnswers,
+          basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: true },
+          hasValidBill: false,
+          deviceAge: '6_TO_11_MONTHS',
+        },
+      });
+      expect(withStaleAge.status).toBe(200);
+      expect(withStaleAge.body.data.checkedCondition.deviceAge).toBeUndefined();
+      expect(withStaleAge.body.data.finalAmount).toBe(withoutAge.body.data.finalAmount);
+    });
+
     test('"cannot buy" needs a reason; a bad IMEI is refused', async () => {
       const noReason = await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({
         condition: customerAnswers,

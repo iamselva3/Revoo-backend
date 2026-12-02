@@ -82,6 +82,7 @@ export const cleanCheckedCondition = (raw: any) => {
   const touch = working && bq.isTouchscreenWorking !== false && bq.isTouchscreenWorking !== 'false';
   const displayOriginal = touch && bq.isDisplayOriginal !== false && bq.isDisplayOriginal !== 'false';
   const warranty = displayOriginal && bool(bq.hasValidWarranty);
+  const bill = warranty && bool(c.hasValidBill);
   const faults: Record<string, boolean> = {};
   const rawFaults = c.hardwareFaults && typeof c.hardwareFaults === 'object' ? c.hardwareFaults : {};
   for (const key of HARDWARE_KEYS) if (working && bool(rawFaults[key])) faults[key] = true;
@@ -98,8 +99,8 @@ export const cleanCheckedCondition = (raw: any) => {
     hardwareFaults: faults,
     hasOriginalCharger: working && bool(c.hasOriginalCharger),
     hasOriginalBox: working && bool(c.hasOriginalBox),
-    hasValidBill: warranty && bool(c.hasValidBill),
-    deviceAge: warranty ? pick(c.deviceAge, AGES) : undefined,
+    hasValidBill: bill,
+    deviceAge: bill ? pick(c.deviceAge, AGES) : undefined,
   };
 };
 

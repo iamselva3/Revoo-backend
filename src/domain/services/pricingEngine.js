@@ -222,7 +222,8 @@ function calculatePrice(phone, input, config = {}) {
   const noWarranty = input.underWarranty === false;
   const voided = keys.some((k) => WARRANTY_VOID_KEYS.has(k));
   const noBill = !noWarranty && acc.bill_same_imei !== true;
-  if (noWarranty || voided || noBill) {
+  const warrantyVoided = noWarranty || voided || noBill;
+  if (warrantyVoided) {
     const d = resolveDeduction(WARRANTY_KEY, basePrice, phone);
     result.deductions.push({
       key: WARRANTY_KEY,
@@ -242,8 +243,9 @@ function calculatePrice(phone, input, config = {}) {
     }
   }
 
-  // Phone age: the model's % for the band the customer picked (standard % if the model has none)
-  if (DEVICE_AGE_BANDS.includes(input.deviceAge)) {
+  // Phone age: only applies while the device still has a valid warranty (with matching IMEI bill and
+  // no warranty-voiding damage). Never stack phone-age deductions on top of "No valid warranty".
+  if (!warrantyVoided && DEVICE_AGE_BANDS.includes(input.deviceAge)) {
     const configured = phone.deviceAgePercentages?.[input.deviceAge];
     const isSet = typeof configured === 'number' && Number.isFinite(configured);
     const pct = isSet ? configured : DEFAULT_DEVICE_AGE_PCT[input.deviceAge];

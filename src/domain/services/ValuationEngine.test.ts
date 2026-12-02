@@ -272,6 +272,39 @@ describe('ValuationEngine - Dofy Recommerce Master Pricing Tests', () => {
       expect(result.finalPrice).toBe(2000);
     });
 
+    test('never stacks on top of No valid warranty (missing bill, no warranty, or warranty-voiding damage)', () => {
+      const sampleRule = { ...iphone18ProMaxRule, basePrice: 14590, minScrapPrice: 500 } as any;
+      // Exact case reported: under warranty = Yes, no bill, no box, stale deviceAge = 6_TO_11_MONTHS
+      // Should deduct 25% No valid warranty (-3648) + missing box (-500), NOT an extra 12% age (-1751)
+      const noBill = ValuationEngine.calculate(sampleRule, {
+        basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: true },
+        hasOriginalCharger: true,
+        hasOriginalBox: false,
+        hasValidBill: false,
+        deviceAge: '6_TO_11_MONTHS',
+      } as any);
+      expect(noBill.finalPrice).toBe(14590 - 3648 - 500);
+      expect(noBill.breakdown.find((b) => b.component.startsWith('Phone age'))).toBeUndefined();
+      expect(noBill.breakdown.find((b) => b.component === 'No valid warranty')?.adjustment).toBe(-3648);
+
+      // No warranty declared -> never also deduct age
+      const noWarranty = ValuationEngine.calculate(ageRule, {
+        ...perfect('ABOVE_11_MONTHS'),
+        accessories: ['original_charger', 'box_same_imei'],
+        basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: false },
+      } as any);
+      expect(noWarranty.finalPrice).toBe(90900 - 22725);
+      expect(noWarranty.breakdown.find((b) => b.component.startsWith('Phone age'))).toBeUndefined();
+
+      // Physical damage voids warranty -> never also deduct age
+      const voidedDamage = ValuationEngine.calculate(ageRule, {
+        ...perfect('6_TO_11_MONTHS'),
+        screen_condition: 'screen_cracked_glass_only',
+      } as any);
+      expect(voidedDamage.breakdown.find((b) => b.component === 'No valid warranty')?.adjustment).toBe(-22725);
+      expect(voidedDamage.breakdown.find((b) => b.component.startsWith('Phone age'))).toBeUndefined();
+    });
+
     test("the model's own % win over older values on the pricing rule", () => {
       const rule = { ...ageRule, deviceAgeDeductions: { ABOVE_11_MONTHS: 20 } };
       expect(ValuationEngine.calculate(rule, perfect('ABOVE_11_MONTHS')).finalPrice).toBe(90900 - 18180);
