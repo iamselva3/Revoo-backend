@@ -4,6 +4,7 @@ exports.GeoController = void 0;
 const IndiaLocation_js_1 = require("../../infrastructure/database/models/IndiaLocation.js");
 const MapplsGeocoder_js_1 = require("../../infrastructure/geo/MapplsGeocoder.js");
 const PincodeDirectory_js_1 = require("../../infrastructure/geo/PincodeDirectory.js");
+const regex_js_1 = require("../../shared/regex.js");
 class GeoController {
     /**
      * GET /api/v1/geo/states
@@ -11,16 +12,17 @@ class GeoController {
      */
     static async getStates(req, res) {
         try {
-            const q = (req.query.q || '').trim();
+            const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+            const safeQ = (0, regex_js_1.escapeRegex)(q);
             let filter = {};
             if (q) {
-                filter = { name: { $regex: `^${q}`, $options: 'i' } };
+                filter = { name: { $regex: `^${safeQ}`, $options: 'i' } };
             }
             const states = await IndiaLocation_js_1.IndiaStateModel.find(filter).sort({ displayOrder: 1, name: 1 });
             // Fallback if not found by prefix, try contains
             if (states.length === 0 && q) {
                 const fallbackStates = await IndiaLocation_js_1.IndiaStateModel.find({
-                    name: { $regex: q, $options: 'i' },
+                    name: { $regex: safeQ, $options: 'i' },
                 }).sort({ name: 1 });
                 return res.status(200).json({ success: true, count: fallbackStates.length, data: fallbackStates });
             }
@@ -37,14 +39,15 @@ class GeoController {
      */
     static async getCities(req, res) {
         try {
-            const q = (req.query.q || '').trim();
-            const state = (req.query.state || '').trim();
+            const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+            const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+            const safeState = (0, regex_js_1.escapeRegex)(state);
             const filter = {};
             if (state) {
-                filter.state = { $regex: `^${state}$`, $options: 'i' };
+                filter.state = { $regex: `^${safeState}$`, $options: 'i' };
             }
             if (q) {
-                const safeQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const safeQ = (0, regex_js_1.escapeRegex)(q);
                 filter.city = { $regex: safeQ, $options: 'i' };
             }
             let cities = await IndiaLocation_js_1.IndiaLocationModel.find(filter)
@@ -65,7 +68,7 @@ class GeoController {
                 try {
                     const fuzzyFilter = { city: { $regex: relaxedPattern, $options: 'i' } };
                     if (state) {
-                        fuzzyFilter.state = { $regex: `^${state}$`, $options: 'i' };
+                        fuzzyFilter.state = { $regex: `^${safeState}$`, $options: 'i' };
                     }
                     cities = await IndiaLocation_js_1.IndiaLocationModel.find(fuzzyFilter)
                         .sort({ isPopular: -1, city: 1 })

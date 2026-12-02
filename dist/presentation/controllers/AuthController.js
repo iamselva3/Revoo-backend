@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthController = void 0;
+const crypto_1 = __importDefault(require("crypto"));
 const tokenService_js_1 = require("../../infrastructure/security/tokenService.js");
 const GoogleAuthService_js_1 = require("../../infrastructure/security/GoogleAuthService.js");
 const CustomerSessionService_js_1 = require("../../infrastructure/security/CustomerSessionService.js");
@@ -15,20 +19,44 @@ const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const index_js_1 = require("../../config/index.js");
 const contact_js_1 = require("../../shared/contact.js");
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+async function generateUniqueReferralCode(nameHint) {
+    const baseName = String(nameHint || 'REVOO')
+        .replace(/[^a-zA-Z]/g, '')
+        .toUpperCase()
+        .slice(0, 5) || 'REVOO';
+    for (let attempt = 0; attempt < 8; attempt++) {
+        const suffix = crypto_1.default.randomBytes(2).toString('hex').toUpperCase();
+        const candidate = `REV-${baseName}${suffix}`;
+        const exists = await User_js_1.UserModel.exists({ referralCode: candidate });
+        if (!exists)
+            return candidate;
+    }
+    return `REV-${crypto_1.default.randomBytes(4).toString('hex').toUpperCase()}`;
+}
 class AuthController {
     static async requestCustomerOtp(req, res, next) {
         try {
-            const { channel } = req.body;
-            const rawDest = req.body.destination || req.body.phone || req.body.email;
+            const { channel } = req.body || {};
+            const rawDest = req.body?.destination ?? req.body?.phone ?? req.body?.email;
             if (channel !== 'EMAIL' && channel !== 'WHATSAPP') {
                 return next(new types_js_1.AppError('Unsupported verification channel.', 400));
             }
             if (!rawDest || typeof rawDest !== 'string') {
                 return next(new types_js_1.AppError('Phone number or email destination is required.', 400));
             }
-            const normalizedDest = channel === 'EMAIL' ? rawDest.toLowerCase().trim() : rawDest.trim();
-            if (channel === 'EMAIL' && !EMAIL_PATTERN.test(normalizedDest)) {
-                return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+            let normalizedDest = '';
+            if (channel === 'EMAIL') {
+                normalizedDest = rawDest.toLowerCase().trim();
+                if (!EMAIL_PATTERN.test(normalizedDest)) {
+                    return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+            }
+            else {
+                const mobile = (0, contact_js_1.normalizeIndianMobile)(rawDest);
+                if (!mobile) {
+                    return next(new types_js_1.AppError('Please enter a valid 10-digit Indian mobile number.', 400));
+                }
+                normalizedDest = mobile;
             }
             // Check recent OTP request to throttle resends (60s cooldown)
             const existingOtp = await OtpRecord_js_1.OtpRecordModel.findOne({
@@ -72,8 +100,8 @@ class AuthController {
                     channel,
                     resendCooldownSeconds: 60,
                     expiresInSeconds: 300,
-                    // Only expose the code in development when it could not actually be delivered
-                    ...(!index_js_1.config.isProduction && !dispatchResult.delivered ? { devOtp: otp } : {}),
+                    // Only expose the code in explicit local dev/test runs (never in deployed Render instances where NODE_ENV may be unset)
+                    ...(index_js_1.config.isLocalDevOrTest && !dispatchResult.delivered ? { devOtp: otp } : {}),
                 },
             });
         }
@@ -83,12 +111,34 @@ class AuthController {
     }
     static async verifyCustomerOtp(req, res, next) {
         try {
-            const { channel, otp, fullName } = req.body;
-            const rawDest = req.body.destination || req.body.phone || req.body.email;
-            if (!rawDest) {
+            const { channel, otp, fullName } = req.body || {};
+            const rawDest = req.body?.destination ?? req.body?.phone ?? req.body?.email;
+            if (channel !== 'EMAIL' && channel !== 'WHATSAPP') {
+                return next(new types_js_1.AppError('Unsupported verification channel.', 400));
+            }
+            if (!rawDest || typeof rawDest !== 'string') {
                 return next(new types_js_1.AppError('Phone number or email destination is required.', 400));
             }
-            const normalizedDest = channel === 'EMAIL' ? rawDest.toLowerCase().trim() : rawDest.trim();
+            if (typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim())) {
+                return next(new types_js_1.AppError('Please enter the 6-digit verification code.', 400));
+            }
+            if (fullName !== undefined && typeof fullName !== 'string') {
+                return next(new types_js_1.AppError('Full name must be a string.', 400));
+            }
+            let normalizedDest = '';
+            if (channel === 'EMAIL') {
+                normalizedDest = rawDest.toLowerCase().trim();
+                if (!EMAIL_PATTERN.test(normalizedDest)) {
+                    return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+            }
+            else {
+                const mobile = (0, contact_js_1.normalizeIndianMobile)(rawDest);
+                if (!mobile) {
+                    return next(new types_js_1.AppError('Please enter a valid 10-digit Indian mobile number.', 400));
+                }
+                normalizedDest = mobile;
+            }
             const otpRecord = await OtpRecord_js_1.OtpRecordModel.findOne({
                 destination: normalizedDest,
                 channel,
@@ -101,33 +151,51 @@ class AuthController {
             if (otpRecord.attempts >= otpRecord.maxAttempts) {
                 return next(new types_js_1.AppError('Maximum OTP verification attempts exceeded. Please request a new code.', 429));
             }
-            const inputHash = tokenService_js_1.TokenService.hashOtp(otp);
+            const inputHash = tokenService_js_1.TokenService.hashOtp(otp.trim());
             if (inputHash !== otpRecord.otpHash) {
-                otpRecord.attempts += 1;
-                await otpRecord.save();
-                return next(new types_js_1.AppError(`Incorrect verification code. ${otpRecord.maxAttempts - otpRecord.attempts} attempts remaining.`, 400));
+                const updated = await OtpRecord_js_1.OtpRecordModel.findOneAndUpdate({ _id: otpRecord._id, isUsed: false, attempts: { $lt: otpRecord.maxAttempts } }, { $inc: { attempts: 1 } }, { new: true });
+                if (!updated) {
+                    return next(new types_js_1.AppError('Maximum OTP verification attempts exceeded. Please request a new code.', 429));
+                }
+                return next(new types_js_1.AppError(`Incorrect verification code. ${Math.max(0, updated.maxAttempts - updated.attempts)} attempts remaining.`, 400));
             }
-            otpRecord.isUsed = true;
-            await otpRecord.save();
-            // Find or create customer
-            const query = channel === 'EMAIL' ? { email: normalizedDest } : { phone: normalizedDest };
+            // Atomically mark OTP used so concurrent replay requests cannot both succeed
+            const claimedOtp = await OtpRecord_js_1.OtpRecordModel.findOneAndUpdate({
+                _id: otpRecord._id,
+                isUsed: false,
+                attempts: { $lt: otpRecord.maxAttempts },
+                expiresAt: { $gt: new Date() },
+            }, { $set: { isUsed: true } }, { new: true });
+            if (!claimedOtp) {
+                return next(new types_js_1.AppError('OTP expired or already used. Please request a new code.', 400));
+            }
+            // Find or create customer (match legacy unnormalized phone formats too, store canonical)
+            const query = channel === 'EMAIL'
+                ? { email: normalizedDest }
+                : { phone: { $in: (0, contact_js_1.phoneLookupCandidates)(normalizedDest) } };
             let user = await User_js_1.UserModel.findOne(query);
+            const cleanFullName = typeof fullName === 'string' ? fullName.trim() : undefined;
             if (!user) {
                 user = await User_js_1.UserModel.create({
-                    ...query,
-                    fullName: fullName || (channel === 'EMAIL' ? normalizedDest.split('@')[0] : 'Revoo User'),
+                    ...(channel === 'EMAIL' ? { email: normalizedDest } : { phone: normalizedDest }),
+                    fullName: cleanFullName || (channel === 'EMAIL' ? normalizedDest.split('@')[0] : 'Revoo User'),
                     isVerified: true,
                     status: types_js_1.UserStatus.ACTIVE,
                 });
             }
             else {
-                user.isVerified = true;
-                if (fullName && !user.fullName) {
-                    user.fullName = fullName;
+                if (user.status !== types_js_1.UserStatus.ACTIVE) {
+                    return next(new types_js_1.AppError('Your account has been deactivated. Please contact support.', 403));
                 }
+                user.isVerified = true;
+                if (channel === 'WHATSAPP' && user.phone !== normalizedDest) {
+                    user.phone = normalizedDest;
+                }
+                if (cleanFullName && !user.fullName) {
+                    user.fullName = cleanFullName;
+                }
+                await user.save();
             }
-            // Generate tokens
-            await user.save();
             const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
             res.status(200).json({
                 success: true,
@@ -154,16 +222,28 @@ class AuthController {
     }
     static async customerPasswordLogin(req, res, next) {
         try {
-            const { identifier, password } = req.body;
-            if (!identifier || !password) {
+            const { identifier, password } = req.body || {};
+            if (typeof identifier !== 'string' || typeof password !== 'string' || !identifier.trim() || !password) {
                 return next(new types_js_1.AppError('Please provide your email/phone and password.', 400));
             }
             const trimmedId = identifier.trim();
             const isEmail = trimmedId.includes('@');
-            const normalizedDest = isEmail ? trimmedId.toLowerCase() : trimmedId;
-            const user = await User_js_1.UserModel.findOne({
-                $or: [{ email: normalizedDest }, { phone: normalizedDest }],
-            }).select('+passwordHash');
+            let query;
+            if (isEmail) {
+                const normalizedEmail = trimmedId.toLowerCase();
+                if (!EMAIL_PATTERN.test(normalizedEmail)) {
+                    return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+                query = { email: normalizedEmail };
+            }
+            else {
+                const mobile = (0, contact_js_1.normalizeIndianMobile)(trimmedId);
+                if (!mobile) {
+                    return next(new types_js_1.AppError('Please enter a valid email address or 10-digit Indian mobile number.', 400));
+                }
+                query = { phone: { $in: (0, contact_js_1.phoneLookupCandidates)(mobile) } };
+            }
+            const user = await User_js_1.UserModel.findOne(query).select('+passwordHash');
             if (!user) {
                 return next(new types_js_1.AppError('No account found with this email or phone. Please sign up or sign in with OTP.', 401));
             }
@@ -204,28 +284,51 @@ class AuthController {
     }
     static async customerSignup(req, res, next) {
         try {
-            const { fullName, identifier, password, referralCode } = req.body;
-            if (!fullName || !identifier || !password) {
+            const { fullName, identifier, password, referralCode } = req.body || {};
+            if (typeof fullName !== 'string' ||
+                typeof identifier !== 'string' ||
+                typeof password !== 'string' ||
+                (referralCode !== undefined && typeof referralCode !== 'string')) {
                 return next(new types_js_1.AppError('Full name, email or phone, and password are required.', 400));
+            }
+            const cleanName = fullName.replace(/\s+/g, ' ').trim();
+            const trimmedId = identifier.trim();
+            if (!cleanName || !trimmedId || !password) {
+                return next(new types_js_1.AppError('Full name, email or phone, and password are required.', 400));
+            }
+            if (cleanName.length < 2) {
+                return next(new types_js_1.AppError('Please enter your full name (at least 2 characters).', 400));
             }
             if (password.length < 6) {
                 return next(new types_js_1.AppError('Password must be at least 6 characters long.', 400));
             }
-            const trimmedId = identifier.trim();
             const isEmail = trimmedId.includes('@');
-            const normalizedDest = isEmail ? trimmedId.toLowerCase() : trimmedId;
-            const existingUser = await User_js_1.UserModel.findOne({
-                $or: [{ email: normalizedDest }, { phone: normalizedDest }],
-            }).select('+passwordHash');
-            if (existingUser && existingUser.passwordHash) {
+            let normalizedDest = '';
+            let lookupQuery;
+            if (isEmail) {
+                normalizedDest = trimmedId.toLowerCase();
+                if (!EMAIL_PATTERN.test(normalizedDest)) {
+                    return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+                lookupQuery = { email: normalizedDest };
+            }
+            else {
+                const mobile = (0, contact_js_1.normalizeIndianMobile)(trimmedId);
+                if (!mobile) {
+                    return next(new types_js_1.AppError('Please enter a valid email address or 10-digit Indian mobile number.', 400));
+                }
+                normalizedDest = mobile;
+                lookupQuery = { phone: { $in: (0, contact_js_1.phoneLookupCandidates)(mobile) } };
+            }
+            const existingUser = await User_js_1.UserModel.findOne(lookupQuery);
+            // Never allow signup to overwrite an existing OTP or Google account lacking passwordHash
+            if (existingUser) {
                 return next(new types_js_1.AppError('An account with this email/phone already exists. Please sign in.', 400));
             }
             const passwordHash = await tokenService_js_1.TokenService.hashPassword(password);
-            const baseName = fullName.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 5) || 'REVOO';
-            const suffix = Math.floor(100 + Math.random() * 900).toString();
-            const userReferralCode = `REV-${baseName}${suffix}`;
+            const userReferralCode = await generateUniqueReferralCode(cleanName);
             let referrerUser = null;
-            if (referralCode) {
+            if (referralCode && referralCode.trim()) {
                 referrerUser = await User_js_1.UserModel.findOne({ referralCode: referralCode.toUpperCase().trim() });
                 if (referrerUser) {
                     referrerUser.referredCount = (referrerUser.referredCount || 0) + 1;
@@ -233,34 +336,17 @@ class AuthController {
                     await referrerUser.save();
                 }
             }
-            let user;
-            if (existingUser) {
-                // Upgrade existing OTP user with password & name
-                existingUser.fullName = fullName;
-                existingUser.passwordHash = passwordHash;
-                existingUser.authProvider = 'local';
-                existingUser.isVerified = true;
-                if (!existingUser.referralCode)
-                    existingUser.referralCode = userReferralCode;
-                if (referrerUser)
-                    existingUser.referredBy = referrerUser.referralCode;
-                await existingUser.save();
-                user = existingUser;
-            }
-            else {
-                user = await User_js_1.UserModel.create({
-                    fullName,
-                    ...(isEmail ? { email: normalizedDest } : { phone: normalizedDest }),
-                    passwordHash,
-                    authProvider: 'local',
-                    isVerified: true,
-                    status: types_js_1.UserStatus.ACTIVE,
-                    referralCode: userReferralCode,
-                    referralPoints: referrerUser ? 1000 : 500, // 500 welcome points + 500 referral bonus if referred
-                    referredBy: referrerUser?.referralCode,
-                });
-            }
-            await user.save();
+            const user = await User_js_1.UserModel.create({
+                fullName: cleanName,
+                ...(isEmail ? { email: normalizedDest } : { phone: normalizedDest }),
+                passwordHash,
+                authProvider: 'local',
+                isVerified: true,
+                status: types_js_1.UserStatus.ACTIVE,
+                referralCode: userReferralCode,
+                referralPoints: referrerUser ? 1000 : 500, // 500 welcome points + 500 referral bonus if referred
+                referredBy: referrerUser?.referralCode,
+            });
             const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
             res.status(201).json({
                 success: true,
@@ -320,7 +406,7 @@ class AuthController {
             });
             if (!user) {
                 let referrerUser = null;
-                if (referralCode) {
+                if (typeof referralCode === 'string' && referralCode.trim()) {
                     referrerUser = await User_js_1.UserModel.findOne({ referralCode: referralCode.toUpperCase().trim() });
                     if (referrerUser) {
                         referrerUser.referredCount = (referrerUser.referredCount || 0) + 1;
@@ -328,9 +414,7 @@ class AuthController {
                         await referrerUser.save();
                     }
                 }
-                const baseName = (fullName || 'GOOGLE').replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 5) || 'REVOO';
-                const suffix = Math.floor(100 + Math.random() * 900).toString();
-                const userReferralCode = `REV-${baseName}${suffix}`;
+                const userReferralCode = await generateUniqueReferralCode(fullName || 'GOOGLE');
                 user = await User_js_1.UserModel.create({
                     fullName: fullName || normalizedEmail.split('@')[0],
                     email: normalizedEmail,
@@ -344,6 +428,9 @@ class AuthController {
                 });
             }
             else {
+                if (user.status !== types_js_1.UserStatus.ACTIVE) {
+                    return next(new types_js_1.AppError('Your account has been deactivated. Please contact support.', 403));
+                }
                 if (!user.googleId) {
                     user.googleId = googleId;
                 }
@@ -353,7 +440,6 @@ class AuthController {
                 user.isVerified = true;
                 await user.save();
             }
-            await user.save();
             const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
             res.status(200).json({
                 success: true,
@@ -446,9 +532,16 @@ class AuthController {
                 if (latestReq) {
                     const possiblePhone = (latestReq.customerDetails?.phone && latestReq.customerDetails.phone !== 'N/A' && latestReq.customerDetails.phone) ||
                         latestReq.pickupAddress?.phone;
-                    if (possiblePhone) {
-                        user.phone = possiblePhone;
-                        await user.save();
+                    const mobile = (0, contact_js_1.normalizeIndianMobile)(possiblePhone);
+                    if (mobile) {
+                        const taken = await User_js_1.UserModel.exists({
+                            _id: { $ne: user._id },
+                            phone: { $in: (0, contact_js_1.phoneLookupCandidates)(mobile) },
+                        });
+                        if (!taken) {
+                            user.phone = mobile;
+                            await user.save();
+                        }
                     }
                 }
             }
@@ -477,9 +570,7 @@ class AuthController {
             if (!user)
                 return next(new types_js_1.AppError('User not found', 404));
             if (!user.referralCode) {
-                const baseName = (user.fullName || 'REVOO').replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 5) || 'REVOO';
-                const suffix = user.phone ? user.phone.slice(-3) : Math.floor(100 + Math.random() * 900).toString();
-                user.referralCode = `REV-${baseName}${suffix}`;
+                user.referralCode = await generateUniqueReferralCode(user.fullName);
                 user.referralPoints = user.referralPoints ?? 500;
                 await user.save();
             }
@@ -520,7 +611,7 @@ class AuthController {
                 // One mobile number per account, so phone-based sign-in can never land in someone else's account
                 const taken = await User_js_1.UserModel.exists({
                     _id: { $ne: req.user?.id },
-                    phone: { $in: [mobile, `+91${mobile}`, `91${mobile}`] },
+                    phone: { $in: (0, contact_js_1.phoneLookupCandidates)(mobile) },
                 });
                 if (taken) {
                     return next(new types_js_1.AppError('This mobile number is already linked to another Genie account.', 409));
@@ -554,8 +645,11 @@ class AuthController {
     // --- Admin Authentication ---
     static async adminLogin(req, res, next) {
         try {
-            const { email, password } = req.body;
-            const lowerEmail = (email || '').toLowerCase().trim();
+            const { email, password } = req.body || {};
+            if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+                return next(new types_js_1.AppError('Email and password are required.', 400));
+            }
+            const lowerEmail = email.toLowerCase().trim();
             let admin = await AdminUser_js_1.AdminUserModel.findOne({ email: lowerEmail }).select('+passwordHash');
             if (!admin && (lowerEmail.endsWith('@genie.com') || lowerEmail.endsWith('@genie.in'))) {
                 admin = await AdminUser_js_1.AdminUserModel.findOne({

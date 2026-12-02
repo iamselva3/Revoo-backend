@@ -15,6 +15,7 @@ const DeviceReturn_js_1 = require("../../infrastructure/database/models/DeviceRe
 const ValuationEngine_js_1 = require("../../domain/services/ValuationEngine.js");
 const DevicePriceResolver_js_1 = require("../../infrastructure/pricing/DevicePriceResolver.js");
 const contact_js_1 = require("../../shared/contact.js");
+const regex_js_1 = require("../../shared/regex.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
 const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts.js");
 const types_js_1 = require("../../shared/types.js");
@@ -24,6 +25,34 @@ const DeviceImage_js_1 = require("../../infrastructure/database/models/DeviceIma
 const User_js_1 = require("../../infrastructure/database/models/User.js");
 const sequence_js_1 = require("../../infrastructure/database/sequence.js");
 const PAYOUT_METHODS = ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'];
+const TERMINAL_REQUEST_STATUSES = new Set([
+    types_js_1.RequestStatus.PAYMENT_COMPLETED,
+    types_js_1.RequestStatus.RETURNED,
+    types_js_1.RequestStatus.CANCELLED,
+]);
+const COLLECTION_UPDATE_TARGETS = new Set([
+    types_js_1.RequestStatus.UNDER_REVIEW,
+    types_js_1.RequestStatus.COLLECTION_SCHEDULED,
+    types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
+    types_js_1.RequestStatus.COLLECTED,
+    types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
+    types_js_1.RequestStatus.CANCELLED,
+]);
+const ASSIGN_ALLOWED_FROM = new Set([
+    types_js_1.RequestStatus.SUBMITTED,
+    types_js_1.RequestStatus.UNDER_REVIEW,
+    types_js_1.RequestStatus.COLLECTION_SCHEDULED,
+    types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
+]);
+const INSPECTION_ALLOWED_FROM = new Set([
+    types_js_1.RequestStatus.SUBMITTED,
+    types_js_1.RequestStatus.UNDER_REVIEW,
+    types_js_1.RequestStatus.COLLECTION_SCHEDULED,
+    types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
+    types_js_1.RequestStatus.COLLECTED,
+    types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
+    types_js_1.RequestStatus.UNDER_INSPECTION,
+]);
 const cleanText = (value, max = 200) => {
     if (value === undefined || value === null)
         return undefined;
@@ -187,6 +216,7 @@ class BuybackRequestController {
                 customDeductions: pricingRule.customDeductions,
                 customPercentages: pricingRule.customPercentages,
                 minScrapPrice: pricingRule.minScrapPrice,
+                customScrapFloor: pricingRule.customScrapFloor,
                 deductions: pricingRule.deductions,
                 deductionPercentages: pricingRule.deductionPercentages,
                 deviceAgeDeductions: model.deviceAgeDeductions,
@@ -194,7 +224,7 @@ class BuybackRequestController {
                 version: pricingRule.version,
                 isActive: pricingRule.isActive,
                 effectiveFrom: pricingRule.effectiveFrom,
-            }, normCondition);
+            }, normCondition, DevicePriceResolver_js_1.DevicePriceResolver.engineConfig(configRule));
             // Resolve Customer Contact Details
             const customerFullName = rawBody.pickupAddress?.fullName ||
                 rawBody.customer?.fullName ||
@@ -221,15 +251,24 @@ class BuybackRequestController {
                 if (normalized !== customerPhone)
                     alternatePhone = normalized;
             }
-            // If user profile is missing a phone number, update UserModel atomically
+            // If user profile is missing a phone number, update UserModel atomically only if unclaimed
             if (userId && customerPhone && customerPhone !== 'N/A') {
-                const profileUpdate = { phone: customerPhone };
-                const userDoc = await User_js_1.UserModel.findById(userId).select('phone fullName').lean();
-                if (userDoc && !userDoc.phone) {
-                    if (customerFullName && customerFullName !== 'Valued Customer' && !userDoc.fullName) {
-                        profileUpdate.fullName = customerFullName;
+                const canonicalPhone = (0, contact_js_1.normalizeIndianMobile)(customerPhone);
+                if (canonicalPhone) {
+                    const taken = await User_js_1.UserModel.exists({
+                        _id: { $ne: userId },
+                        phone: { $in: (0, contact_js_1.phoneLookupCandidates)(canonicalPhone) },
+                    });
+                    if (!taken) {
+                        const profileUpdate = { phone: canonicalPhone };
+                        const userDoc = await User_js_1.UserModel.findById(userId).select('phone fullName').lean();
+                        if (userDoc && !userDoc.phone) {
+                            if (customerFullName && customerFullName !== 'Valued Customer' && !userDoc.fullName) {
+                                profileUpdate.fullName = customerFullName;
+                            }
+                            await User_js_1.UserModel.updateOne({ _id: userId, $or: [{ phone: { $exists: false } }, { phone: null }, { phone: '' }] }, { $set: profileUpdate });
+                        }
                     }
-                    await User_js_1.UserModel.updateOne({ _id: userId, $or: [{ phone: { $exists: false } }, { phone: null }, { phone: '' }] }, { $set: profileUpdate });
                 }
             }
             // Generate unique sequential request number: GENIE-YYYY-XXXX (atomic counter, safe across gaps & concurrency)
@@ -310,15 +349,21 @@ class BuybackRequestController {
             const requests = await BuybackRequest_js_1.BuybackRequestModel.find({ userId: req.user?.id })
                 .sort({ createdAt: -1 })
                 .populate('deviceDetails.modelId', 'imageUrl slug');
-            // If user profile is missing a phone number, sync from historical requests
+            // If user profile is missing a phone number, sync from historical requests only if unclaimed
             if (req.user?.id && requests.length > 0) {
                 const userDoc = await User_js_1.UserModel.findById(req.user.id);
                 if (userDoc && !userDoc.phone) {
                     const foundPhone = requests.find((r) => r.customerDetails?.phone && r.customerDetails.phone !== 'N/A')?.customerDetails?.phone ||
                         requests[0].pickupAddress?.phone;
-                    if (foundPhone && foundPhone !== 'N/A') {
-                        userDoc.phone = foundPhone;
-                        await userDoc.save();
+                    const canonicalPhone = (0, contact_js_1.normalizeIndianMobile)(foundPhone);
+                    if (canonicalPhone) {
+                        const taken = await User_js_1.UserModel.exists({
+                            _id: { $ne: req.user.id },
+                            phone: { $in: (0, contact_js_1.phoneLookupCandidates)(canonicalPhone) },
+                        });
+                        if (!taken) {
+                            await User_js_1.UserModel.updateOne({ _id: req.user.id, $or: [{ phone: { $exists: false } }, { phone: null }, { phone: '' }] }, { $set: { phone: canonicalPhone } });
+                        }
                     }
                 }
             }
@@ -352,59 +397,88 @@ class BuybackRequestController {
     static async handleCustomerOfferDecision(req, res, next) {
         try {
             const { id } = req.params;
-            const { decision, rejectionReason } = req.body;
+            const { decision, rejectionReason } = req.body || {};
+            if (decision !== 'ACCEPTED' && decision !== 'REJECTED') {
+                return next(new types_js_1.AppError('Decision must be ACCEPTED or REJECTED.', 400));
+            }
+            if (rejectionReason !== undefined && typeof rejectionReason !== 'string') {
+                return next(new types_js_1.AppError('Rejection reason must be text.', 400));
+            }
             const request = await BuybackRequest_js_1.BuybackRequestModel.findOne({ _id: id, userId: req.user?.id });
             if (!request)
                 return next(new types_js_1.AppError('Request not found.', 404));
             if (request.status !== types_js_1.RequestStatus.AWAITING_CUSTOMER_DECISION && request.status !== types_js_1.RequestStatus.FINAL_OFFER_GENERATED) {
                 return next(new types_js_1.AppError(`Cannot make decision on request in status: ${request.status}`, 400));
             }
+            const now = new Date();
             const activeOffer = await FinalOffer_js_1.FinalOfferModel.findOne({ requestId: request._id, status: types_js_1.FinalOfferStatus.ISSUED });
             if (!activeOffer) {
                 return next(new types_js_1.AppError('No active final offer found for this request.', 404));
+            }
+            if (activeOffer.validUntil && new Date(activeOffer.validUntil).getTime() <= now.getTime()) {
+                await FinalOffer_js_1.FinalOfferModel.updateOne({ _id: activeOffer._id, status: types_js_1.FinalOfferStatus.ISSUED }, { $set: { status: types_js_1.FinalOfferStatus.EXPIRED } });
+                return next(new types_js_1.AppError('This final offer has expired. Please contact support for a refreshed offer.', 400));
+            }
+            const nextOfferStatus = decision === 'ACCEPTED' ? types_js_1.FinalOfferStatus.ACCEPTED : types_js_1.FinalOfferStatus.REJECTED;
+            const cleanReason = decision === 'REJECTED' ? cleanText(rejectionReason, 500) : undefined;
+            // Atomically claim the ISSUED offer before writing decision/request transition
+            const claimedOffer = await FinalOffer_js_1.FinalOfferModel.findOneAndUpdate({
+                _id: activeOffer._id,
+                requestId: request._id,
+                status: types_js_1.FinalOfferStatus.ISSUED,
+                $or: [{ validUntil: { $gt: now } }, { validUntil: null }, { validUntil: { $exists: false } }],
+            }, {
+                $set: {
+                    status: nextOfferStatus,
+                    customerDecision: decision,
+                    decidedAt: now,
+                    ...(cleanReason !== undefined ? { rejectionReason: cleanReason } : {}),
+                },
+            }, { new: true });
+            if (!claimedOffer) {
+                return next(new types_js_1.AppError('This final offer has already been decided or has expired.', 409));
             }
             const ipAddress = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
             const userAgent = req.headers['user-agent'] || '';
             // Record immutable customer decision
             await CustomerOfferDecision_js_1.CustomerOfferDecisionModel.create({
                 requestId: request._id,
-                offerId: activeOffer._id,
+                offerId: claimedOffer._id,
                 decision,
-                rejectionReason: decision === 'REJECTED' ? rejectionReason : undefined,
+                rejectionReason: cleanReason,
                 ipAddress: Array.isArray(ipAddress) ? ipAddress[0] : ipAddress,
                 userAgent,
             });
-            // Update offer status
-            activeOffer.status = decision === 'ACCEPTED' ? types_js_1.FinalOfferStatus.ACCEPTED : types_js_1.FinalOfferStatus.REJECTED;
-            activeOffer.customerDecision = decision;
-            activeOffer.decidedAt = new Date();
-            activeOffer.rejectionReason = rejectionReason;
-            await activeOffer.save();
-            // Transition request status
             const nextStatus = decision === 'ACCEPTED' ? types_js_1.RequestStatus.OFFER_ACCEPTED : types_js_1.RequestStatus.OFFER_REJECTED;
-            request.status = nextStatus;
-            request.timeline.push({
-                status: nextStatus,
-                timestamp: new Date(),
-                note: decision === 'ACCEPTED'
-                    ? `Customer accepted final offer of ₹${activeOffer.finalOfferedAmount}. Proceeding to payment.`
-                    : `Customer rejected final offer of ₹${activeOffer.finalOfferedAmount}. Reason: ${rejectionReason || 'None stated'}. Proceeding to return coordination.`,
-                updatedBy: 'Customer',
-            });
-            await request.save();
+            const updatedRequest = await BuybackRequest_js_1.BuybackRequestModel.findOneAndUpdate({
+                _id: request._id,
+                status: { $in: [types_js_1.RequestStatus.AWAITING_CUSTOMER_DECISION, types_js_1.RequestStatus.FINAL_OFFER_GENERATED] },
+            }, {
+                $set: { status: nextStatus },
+                $push: {
+                    timeline: {
+                        status: nextStatus,
+                        timestamp: now,
+                        note: decision === 'ACCEPTED'
+                            ? `Customer accepted final offer of ₹${claimedOffer.finalOfferedAmount}. Proceeding to payment.`
+                            : `Customer rejected final offer of ₹${claimedOffer.finalOfferedAmount}. Reason: ${cleanReason || 'None stated'}. Proceeding to return coordination.`,
+                        updatedBy: 'Customer',
+                    },
+                },
+            }, { new: true });
             // Notify Admin
             await NotificationService_js_1.NotificationService.notify({
                 recipientType: 'ADMIN',
                 destination: 'admin@revoo.com',
                 channel: 'IN_APP',
                 title: `Offer ${decision} for ${request.requestNumber}`,
-                body: `Customer ${decision.toLowerCase()} offer for ${request.deviceDetails.modelName}. Amount: ₹${activeOffer.finalOfferedAmount}.`,
+                body: `Customer ${decision.toLowerCase()} offer for ${request.deviceDetails.modelName}. Amount: ₹${claimedOffer.finalOfferedAmount}.`,
                 metadata: { requestId: request._id, decision },
             });
             res.status(200).json({
                 success: true,
                 message: `Offer ${decision.toLowerCase()} successfully.`,
-                data: { request, offer: activeOffer },
+                data: { request: updatedRequest ?? request, offer: claimedOffer },
             });
         }
         catch (err) {
@@ -447,19 +521,24 @@ class BuybackRequestController {
                 filter.status = status;
             if (brandId)
                 filter['deviceDetails.brandId'] = brandId;
-            if (search) {
-                const cleanSearch = String(search).replace(/^(GENIE|REV)-/i, '');
+            if (typeof search === 'string' && search.trim()) {
+                const trimmedSearch = search.trim();
+                const safeSearch = (0, regex_js_1.escapeRegex)(trimmedSearch);
+                const cleanSearch = trimmedSearch.replace(/^(GENIE|REV)-/i, '');
+                const safeCleanSearch = (0, regex_js_1.escapeRegex)(cleanSearch);
                 filter.$or = [
-                    { requestNumber: { $regex: search, $options: 'i' } },
-                    { requestNumber: { $regex: cleanSearch, $options: 'i' } },
-                    { 'customerDetails.fullName': { $regex: search, $options: 'i' } },
-                    { 'customerDetails.phone': { $regex: search, $options: 'i' } },
-                    { 'customerDetails.alternatePhone': { $regex: search, $options: 'i' } },
-                    { 'deviceDetails.modelName': { $regex: search, $options: 'i' } },
+                    { requestNumber: { $regex: safeSearch, $options: 'i' } },
+                    { requestNumber: { $regex: safeCleanSearch, $options: 'i' } },
+                    { 'customerDetails.fullName': { $regex: safeSearch, $options: 'i' } },
+                    { 'customerDetails.phone': { $regex: safeSearch, $options: 'i' } },
+                    { 'customerDetails.alternatePhone': { $regex: safeSearch, $options: 'i' } },
+                    { 'deviceDetails.modelName': { $regex: safeSearch, $options: 'i' } },
                 ];
             }
-            const pageNum = parseInt(page, 10);
-            const limitNum = parseInt(limit, 10);
+            const rawPage = Number.parseInt(String(page || '1'), 10);
+            const rawLimit = Number.parseInt(String(limit || '20'), 10);
+            const pageNum = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+            const limitNum = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(100, rawLimit) : 20;
             const skip = (pageNum - 1) * limitNum;
             const [requests, total] = await Promise.all([
                 BuybackRequest_js_1.BuybackRequestModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
@@ -515,6 +594,9 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
+            if (!ASSIGN_ALLOWED_FROM.has(request.status)) {
+                return next(new types_js_1.AppError(`Cannot assign collection for request in status: ${request.status}`, 400));
+            }
             request.assignedCollector = {
                 staffId: collectorStaffId,
                 staffName: collectorStaffName,
@@ -552,9 +634,15 @@ class BuybackRequestController {
             if (!Object.values(types_js_1.RequestStatus).includes(status)) {
                 return next(new types_js_1.AppError('Choose a valid status.', 400));
             }
+            if (!COLLECTION_UPDATE_TARGETS.has(status)) {
+                return next(new types_js_1.AppError(`Status ${status} must be recorded through its dedicated workflow step.`, 400));
+            }
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
+            if (TERMINAL_REQUEST_STATUSES.has(request.status)) {
+                return next(new types_js_1.AppError(`Cannot update collection status of a closed request (${request.status}).`, 400));
+            }
             request.status = status;
             request.timeline.push({
                 status,
@@ -576,6 +664,9 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
+            if (!INSPECTION_ALLOWED_FROM.has(request.status)) {
+                return next(new types_js_1.AppError(`Cannot submit inspection for request in status: ${request.status}`, 400));
+            }
             const inspection = await Inspection_js_1.InspectionModel.create({
                 requestId: request._id,
                 inspectorId: req.admin?.id,
@@ -620,22 +711,30 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
-            // Check everything before touching the current offer (it is superseded below)
-            if (!(Number(finalOfferedAmount) > 0))
+            // Check input & workflow rules before creating or superseding any offer
+            const offerAmount = Number(finalOfferedAmount);
+            if (!Number.isFinite(offerAmount) || offerAmount <= 0) {
                 return next(new types_js_1.AppError('Enter the final offer amount.', 400));
+            }
             if (!request.inspectionId)
                 return next(new types_js_1.AppError('Submit the inspection before the final offer.', 400));
-            // Supersede any prior open offer
-            await FinalOffer_js_1.FinalOfferModel.updateMany({ requestId: request._id, status: types_js_1.FinalOfferStatus.ISSUED }, { status: types_js_1.FinalOfferStatus.SUPERSEDED });
+            if (TERMINAL_REQUEST_STATUSES.has(request.status) ||
+                request.status === types_js_1.RequestStatus.OFFER_ACCEPTED ||
+                request.status === types_js_1.RequestStatus.PAYMENT_PROCESSING ||
+                request.status === types_js_1.RequestStatus.RETURN_INITIATED) {
+                return next(new types_js_1.AppError(`Cannot generate a final offer for request in status: ${request.status}`, 400));
+            }
             const offerCount = await FinalOffer_js_1.FinalOfferModel.countDocuments({ requestId: request._id });
             const offerVersion = offerCount + 1;
-            const validUntil = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
+            const days = Math.min(90, Math.max(1, Number(validityDays) || 7));
+            const validUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+            // Create the replacement offer BEFORE superseding prior ISSUED offers so validation errors preserve the active offer
             const finalOffer = await FinalOffer_js_1.FinalOfferModel.create({
                 requestId: request._id,
                 inspectionId: request.inspectionId,
                 offerVersion,
                 originalEstimatedAmount: request.indicativeEstimate.estimatedAmount,
-                finalOfferedAmount,
+                finalOfferedAmount: offerAmount,
                 valuationExplanation,
                 internalNotes,
                 issuedByAdminId: req.admin?.id,
@@ -643,6 +742,7 @@ class BuybackRequestController {
                 status: types_js_1.FinalOfferStatus.ISSUED,
                 validUntil,
             });
+            await FinalOffer_js_1.FinalOfferModel.updateMany({ requestId: request._id, _id: { $ne: finalOffer._id }, status: types_js_1.FinalOfferStatus.ISSUED }, { status: types_js_1.FinalOfferStatus.SUPERSEDED });
             request.activeOfferId = finalOffer._id;
             request.status = types_js_1.RequestStatus.AWAITING_CUSTOMER_DECISION;
             request.timeline.push({
@@ -681,44 +781,76 @@ class BuybackRequestController {
     static async adminRecordPayment(req, res, next) {
         try {
             const { id } = req.params;
-            const { amount, paymentMethod, paymentReference, paymentProofUrl, notes } = req.body;
+            const { amount, paymentMethod, paymentReference, paymentProofUrl, notes } = req.body || {};
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
             if (request.status !== types_js_1.RequestStatus.OFFER_ACCEPTED && request.status !== types_js_1.RequestStatus.PAYMENT_PROCESSING) {
                 return next(new types_js_1.AppError(`Cannot record payment for request in status: ${request.status}`, 400));
             }
-            const payment = await Payment_js_1.PaymentModel.create({
-                requestId: request._id,
-                offerId: request.activeOfferId,
-                amount,
-                paymentMethod,
-                paymentReference,
-                paymentProofUrl,
-                status: types_js_1.PaymentStatus.COMPLETED,
-                recordedByAdminId: req.admin?.id,
-                recordedByAdminName: req.admin?.fullName,
-                notes,
-                paidAt: new Date(),
-            });
-            request.paymentId = payment._id;
-            request.status = types_js_1.RequestStatus.PAYMENT_COMPLETED;
-            request.timeline.push({
+            const payAmount = Number(amount);
+            if (!Number.isFinite(payAmount) || payAmount <= 0) {
+                return next(new types_js_1.AppError('Payment amount must be a positive number.', 400));
+            }
+            if (!Object.values(types_js_1.PaymentMethod).includes(paymentMethod)) {
+                return next(new types_js_1.AppError('Please choose a valid payment method.', 400));
+            }
+            if (typeof paymentReference !== 'string' || !paymentReference.trim()) {
+                return next(new types_js_1.AppError('Payment reference is required.', 400));
+            }
+            if (request.activeOfferId) {
+                const offer = await FinalOffer_js_1.FinalOfferModel.findById(request.activeOfferId).select('finalOfferedAmount').lean();
+                if (offer && Math.round(payAmount) !== Math.round(Number(offer.finalOfferedAmount))) {
+                    return next(new types_js_1.AppError(`Payment amount (₹${payAmount}) does not match the accepted final offer (₹${offer.finalOfferedAmount}).`, 400));
+                }
+            }
+            // Atomically claim the request before creating PaymentModel to block duplicate concurrent payouts
+            const claimedRequest = await BuybackRequest_js_1.BuybackRequestModel.findOneAndUpdate({
+                _id: request._id,
+                status: { $in: [types_js_1.RequestStatus.OFFER_ACCEPTED, types_js_1.RequestStatus.PAYMENT_PROCESSING] },
+                $or: [{ paymentId: { $exists: false } }, { paymentId: null }],
+            }, { $set: { status: types_js_1.RequestStatus.PAYMENT_PROCESSING } }, { new: true });
+            if (!claimedRequest) {
+                return next(new types_js_1.AppError('Payment has already been recorded or is currently in progress.', 409));
+            }
+            let payment;
+            try {
+                payment = await Payment_js_1.PaymentModel.create({
+                    requestId: claimedRequest._id,
+                    offerId: claimedRequest.activeOfferId,
+                    amount: payAmount,
+                    paymentMethod,
+                    paymentReference: paymentReference.trim(),
+                    paymentProofUrl,
+                    status: types_js_1.PaymentStatus.COMPLETED,
+                    recordedByAdminId: req.admin?.id,
+                    recordedByAdminName: req.admin?.fullName,
+                    notes,
+                    paidAt: new Date(),
+                });
+            }
+            catch (createErr) {
+                await BuybackRequest_js_1.BuybackRequestModel.updateOne({ _id: claimedRequest._id, status: types_js_1.RequestStatus.PAYMENT_PROCESSING }, { $set: { status: request.status } }).catch(() => { });
+                throw createErr;
+            }
+            claimedRequest.paymentId = payment._id;
+            claimedRequest.status = types_js_1.RequestStatus.PAYMENT_COMPLETED;
+            claimedRequest.timeline.push({
                 status: types_js_1.RequestStatus.PAYMENT_COMPLETED,
                 timestamp: new Date(),
-                note: `Payment of ₹${amount} recorded via ${paymentMethod} (Ref: ${paymentReference}). Transaction completed.`,
+                note: `Payment of ₹${payAmount} recorded via ${paymentMethod} (Ref: ${paymentReference.trim()}). Transaction completed.`,
                 updatedBy: req.admin?.fullName || 'Finance',
             });
-            await request.save();
+            await claimedRequest.save();
             // Notify customer
             await NotificationService_js_1.NotificationService.notify({
                 recipientType: 'USER',
-                recipientId: request.userId.toString(),
-                destination: request.customerDetails.phone,
+                recipientId: claimedRequest.userId.toString(),
+                destination: claimedRequest.customerDetails.phone,
                 channel: 'IN_APP',
-                title: `Payment Received: ₹${amount}`,
-                body: `Payment of ₹${amount} has been successfully dispatched for ${request.deviceDetails.modelName}. Ref: ${paymentReference}.`,
-                metadata: { requestId: request._id, paymentReference, amount },
+                title: `Payment Received: ₹${payAmount}`,
+                body: `Payment of ₹${payAmount} has been successfully dispatched for ${claimedRequest.deviceDetails.modelName}. Ref: ${paymentReference.trim()}.`,
+                metadata: { requestId: claimedRequest._id, paymentReference: paymentReference.trim(), amount: payAmount },
             });
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
@@ -728,7 +860,7 @@ class BuybackRequestController {
                 action: 'RECORD_PAYMENT',
                 resourceType: 'Payment',
                 resourceId: payment._id.toString(),
-                diff: { amount, paymentMethod, paymentReference },
+                diff: { amount: payAmount, paymentMethod, paymentReference: paymentReference.trim() },
             });
             res.status(201).json({ success: true, message: 'Payment recorded and order completed.', data: payment });
         }
@@ -743,6 +875,9 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
+            if (TERMINAL_REQUEST_STATUSES.has(request.status) || request.status === types_js_1.RequestStatus.PAYMENT_PROCESSING || request.status === types_js_1.RequestStatus.OFFER_ACCEPTED) {
+                return next(new types_js_1.AppError(`Cannot initiate return for request in status: ${request.status}`, 400));
+            }
             const deviceReturn = await DeviceReturn_js_1.DeviceReturnModel.create({
                 requestId: request._id,
                 assignedStaffId,
@@ -784,6 +919,9 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request || !request.returnId)
                 return next(new types_js_1.AppError('Return record not found', 404));
+            if (request.status !== types_js_1.RequestStatus.RETURN_INITIATED) {
+                return next(new types_js_1.AppError(`Cannot complete return for request in status: ${request.status}`, 400));
+            }
             await DeviceReturn_js_1.DeviceReturnModel.findByIdAndUpdate(request.returnId, {
                 status: types_js_1.ReturnStatus.RETURNED,
                 returnedAt: new Date(),

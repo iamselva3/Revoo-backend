@@ -33,12 +33,18 @@ export class GoogleAuthService {
     }
 
     const client = this.getClient();
-    const audience = config.google.clientId || undefined;
+    const allowedAudiences = [config.google.clientId, ...config.google.allowedClientIds].filter(Boolean);
+    if (allowedAudiences.length === 0) {
+      if (config.isDeployed) {
+        throw new AppError('Google authentication is not configured on this server.', 503);
+      }
+      console.warn('[GoogleAuth] GOOGLE_CLIENT_ID is not set; ID token audience is not being checked.');
+    }
 
     try {
       const ticket = await client.verifyIdToken({
         idToken,
-        audience,
+        audience: allowedAudiences.length > 0 ? allowedAudiences : undefined,
       });
 
       const payload = ticket.getPayload();
@@ -95,6 +101,8 @@ export class GoogleAuthService {
       if (!allowedClients.has(info.aud) && !allowedClients.has(info.azp)) {
         throw new AppError('This Google token was issued for a different application.', 401);
       }
+    } else if (config.isDeployed) {
+      throw new AppError('Google authentication is not configured on this server.', 503);
     } else {
       console.warn('[GoogleAuth] GOOGLE_CLIENT_ID is not set; access-token audience is not being checked.');
     }

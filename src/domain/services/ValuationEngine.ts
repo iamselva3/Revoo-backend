@@ -110,7 +110,8 @@ export class ValuationEngine {
       c.touch_screen_working === false ||
       c.isTouchscreenWorking === false ||
       c.isTouchscreenWorking === 'false' ||
-      c.basicQuestions?.isTouchscreenWorking === false
+      c.basicQuestions?.isTouchscreenWorking === false ||
+      c.basicQuestions?.isTouchscreenWorking === 'false'
     ) {
       screenKey = 'touch_screen_not_working';
     } else if (c.touchGlassCondition !== undefined && c.touchGlassCondition !== null) {
@@ -454,12 +455,18 @@ export class ValuationEngine {
    * base price, else undefined (the engine's 10% default, which is also what the window shows).
    */
   public static displayNotOriginalPctFromRule(rule: any): number | undefined {
-    const pct = Number(rule?.deductionPercentages?.basicQuestions?.displayNotOriginal);
-    if (rule?.deductionPercentages?.basicQuestions?.displayNotOriginal != null && Number.isFinite(pct) && pct >= 0) return pct;
-    const amount = Number(rule?.deductions?.basicQuestions?.displayNotOriginal);
+    const rawPct = rule?.deductionPercentages?.basicQuestions?.displayNotOriginal;
+    if (rawPct !== null && rawPct !== undefined && rawPct !== '') {
+      const pct = Number(rawPct);
+      if (Number.isFinite(pct) && pct >= 0) return pct;
+    }
+    const rawAmount = rule?.deductions?.basicQuestions?.displayNotOriginal;
     const base = Number(rule?.ruleBasePrice ?? rule?.basePrice);
-    if (rule?.deductions?.basicQuestions?.displayNotOriginal != null && Number.isFinite(amount) && amount > 0 && base > 0) {
-      return Math.round((amount / base) * 100);
+    if (rawAmount !== null && rawAmount !== undefined && rawAmount !== '') {
+      const amount = Number(rawAmount);
+      if (Number.isFinite(amount) && amount > 0 && base > 0) {
+        return Math.round((amount / base) * 100);
+      }
     }
     return undefined;
   }

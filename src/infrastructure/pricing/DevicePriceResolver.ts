@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { SmartphoneModel } from '../database/models/SmartphoneModel.js';
 import { StorageVariantModel } from '../database/models/StorageVariant.js';
 import { PricingRuleModel } from '../database/models/PricingRule.js';
+import { escapeRegex } from '../../shared/regex.js';
 
 /**
  * Single source of truth for device prices.
@@ -31,13 +32,17 @@ export interface ResolvedDevicePrice {
   configRule: any | null;
 }
 
-const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 const normalizeCapacity = (value: string) => value.toLowerCase().replace(/\s+/g, '');
 
 const ruleVariantId = (rule: any): string | null => {
   const id = rule?.variantId ?? rule?.storageVariantId;
   return id ? String(id) : null;
+};
+
+const hasConfiguredValue = (v: any): boolean => {
+  if (v === null || v === undefined || v === '') return false;
+  if (typeof v !== 'object') return true;
+  return Object.values(v).some((child) => hasConfiguredValue(child));
 };
 
 const hasEngineConfig = (rule: any): boolean =>
@@ -48,10 +53,16 @@ const hasEngineConfig = (rule: any): boolean =>
         rule.minScrapPrice ||
         rule.customScrapFloor ||
         rule.criticalKeys ||
-        rule.criticalFaults)
+        rule.criticalFaults ||
+        hasConfiguredValue(rule.deductionPercentages) ||
+        rule.deductions?.basicQuestions?.displayNotOriginal != null)
   );
 
 export class DevicePriceResolver {
+  public static engineConfig(rule: any): { criticalKeys?: string[] } {
+    const criticalKeys = rule?.criticalKeys ?? rule?.criticalFaults;
+    return Array.isArray(criticalKeys) && criticalKeys.length > 0 ? { criticalKeys } : {};
+  }
   public static variantPrice(
     model: { basePrice?: number | null },
     variant?: { priceModifier?: number | null } | null

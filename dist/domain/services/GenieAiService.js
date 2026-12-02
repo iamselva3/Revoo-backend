@@ -115,7 +115,7 @@ class GenieAiService {
     }
     /** Smart offline rule-based fallback answering common customer inquiries */
     static getLocalFallbackResponse(query, context) {
-        const q = query.toLowerCase();
+        const q = (typeof query === 'string' ? query : String(query ?? '')).toLowerCase();
         if (q.includes('sell') || q.includes('phone') || q.includes('mobile') || q.includes('old') || q.includes('price')) {
             return (`You can sell your device in just 3 quick steps on Genie:\n\n` +
                 `1. Choose your device and get an **instant valuation** in under 60 seconds.\n` +

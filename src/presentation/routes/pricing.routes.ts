@@ -7,7 +7,7 @@ import { AdminRole } from '../../shared/types.js';
 const router = Router();
 
 router.get('/model/:modelId', authenticateAdmin, PricingController.getPricingRuleForModel);
-router.put('/model/:modelId', authenticateAdmin, PricingController.updatePricingRule);
+router.put('/model/:modelId', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), PricingController.updatePricingRule);
 router.get('/history/:modelId', authenticateAdmin, PricingController.getPricingHistory);
 
 // Turncash price check: scan turncash.in now, compare every phone price, update the chosen ones

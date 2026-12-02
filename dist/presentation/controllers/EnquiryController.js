@@ -9,7 +9,18 @@ const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts
 class EnquiryController {
     static async submitEnquiry(req, res, next) {
         try {
-            const { name, email, phone, subject, message } = req.body;
+            const { name, email, phone, subject, message } = req.body || {};
+            if (typeof name !== 'string' || !name.trim() ||
+                typeof email !== 'string' || !email.trim() ||
+                typeof phone !== 'string' || !phone.trim() ||
+                typeof subject !== 'string' || !subject.trim() ||
+                typeof message !== 'string' || !message.trim()) {
+                return next(new types_js_1.AppError('Name, email, phone, subject, and message are required.', 400));
+            }
+            const cleanEmail = email.toLowerCase().trim();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+                return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+            }
             const year = new Date().getFullYear();
             const { doc: enquiry, sequenceNumber: ticketNumber } = await (0, sequence_js_1.createWithUniqueSequence)({
                 model: CustomerEnquiry_js_1.CustomerEnquiryModel,
@@ -20,11 +31,11 @@ class EnquiryController {
                 defaultFloor: 100,
                 buildDoc: (generatedNumber) => ({
                     ticketNumber: generatedNumber,
-                    name,
-                    email: email.toLowerCase().trim(),
-                    phone,
-                    subject,
-                    message,
+                    name: name.trim(),
+                    email: cleanEmail,
+                    phone: phone.trim(),
+                    subject: subject.trim(),
+                    message: message.trim(),
                     status: types_js_1.EnquiryStatus.OPEN,
                 }),
             });

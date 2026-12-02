@@ -10,6 +10,8 @@ exports.config = {
     port: parseInt(process.env.PORT || '5000', 10),
     nodeEnv: process.env.NODE_ENV || 'development',
     isProduction: process.env.NODE_ENV === 'production',
+    isDeployed: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+    isLocalDevOrTest: process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test',
     mongoUri: process.env.MONGO_URI || 'mongodb://localhost:27017/revoo_dev',
     jwt: {
         accessSecret: process.env.JWT_ACCESS_SECRET || 'revoo_dev_access_secret_key_very_long_and_secure_2026',
@@ -78,4 +80,10 @@ exports.config = {
         model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
     },
 };
+if (exports.config.isDeployed && (!process.env.JWT_ACCESS_SECRET || !process.env.JWT_REFRESH_SECRET)) {
+    throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET environment variables must be configured in production.');
+}
+if (!exports.config.isDeployed && process.env.NODE_ENV !== 'test' && (!process.env.JWT_ACCESS_SECRET || !process.env.JWT_REFRESH_SECRET)) {
+    console.warn('[Config] Using development fallback JWT secrets. Set JWT_ACCESS_SECRET and JWT_REFRESH_SECRET before deploying.');
+}
 //# sourceMappingURL=index.js.map

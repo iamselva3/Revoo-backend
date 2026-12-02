@@ -57,3 +57,17 @@ export const pincodeAreasLimiter = rateLimit({
     message: 'Too many PIN code lookups. Please wait a few minutes.',
   },
 });
+
+// Public image uploads: prevents unauthenticated disk/R2 storage flooding
+export const uploadLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000, // 10 minutes
+  max: 30,
+  skip: () => process.env.NODE_ENV === 'test',
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false },
+  message: {
+    success: false,
+    message: 'Too many image uploads. Please wait a few minutes and try again.',
+  },
+});

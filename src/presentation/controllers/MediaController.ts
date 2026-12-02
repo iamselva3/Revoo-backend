@@ -58,8 +58,14 @@ export class MediaController {
       if (!remote && !localPath) return next(new AppError('Only photos stored by Genie can be adjusted.', 400));
 
       if (localPath) {
+        let decodedSubpath: string;
+        try {
+          decodedSubpath = decodeURIComponent(localPath.slice('/uploads'.length));
+        } catch {
+          return next(new AppError('Only photos stored by Genie can be adjusted.', 400));
+        }
         const base = path.resolve(process.cwd(), config.storage.uploadDir);
-        const file = path.resolve(base, '.' + decodeURIComponent(localPath.slice('/uploads'.length)));
+        const file = path.resolve(base, '.' + decodedSubpath);
         if (!file.startsWith(base + path.sep)) return next(new AppError('Only photos stored by Genie can be adjusted.', 400));
         return res.sendFile(file, { headers: { 'Cache-Control': 'private, max-age=300' } }, (err) => {
           if (err && !res.headersSent) next(new AppError('Photo not found.', 404));

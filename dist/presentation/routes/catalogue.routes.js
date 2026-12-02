@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const CatalogueController_js_1 = require("../controllers/CatalogueController.js");
 const auth_middleware_js_1 = require("../middlewares/auth.middleware.js");
+const types_js_1 = require("../../shared/types.js");
 const MediaController_js_1 = require("../controllers/MediaController.js");
 const StorageService_js_1 = require("../../infrastructure/storage/StorageService.js");
 const router = (0, express_1.Router)();
@@ -24,9 +25,10 @@ router.post('/admin/media', auth_middleware_js_1.authenticateAdmin, StorageServi
 router.get('/admin/media/source', auth_middleware_js_1.authenticateAdmin, MediaController_js_1.MediaController.fetchAdminImage);
 router.post('/admin/popup', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('popups'), CatalogueController_js_1.CatalogueController.adminSavePopup);
 router.get('/admin/banners', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminListBanners);
-router.post('/admin/banners', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('banners'), CatalogueController_js_1.CatalogueController.adminCreateBanner);
-router.put('/admin/banners/:id', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('banners'), CatalogueController_js_1.CatalogueController.adminUpdateBanner);
-router.delete('/admin/banners/:id', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminDeleteBanner);
+router.put('/admin/banners/settings', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), CatalogueController_js_1.CatalogueController.adminUpdateBannerSettings);
+router.post('/admin/banners', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), (0, StorageService_js_1.persistBodyImages)('banners'), CatalogueController_js_1.CatalogueController.adminCreateBanner);
+router.put('/admin/banners/:id', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), (0, StorageService_js_1.persistBodyImages)('banners'), CatalogueController_js_1.CatalogueController.adminUpdateBanner);
+router.delete('/admin/banners/:id', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), CatalogueController_js_1.CatalogueController.adminDeleteBanner);
 router.get('/admin/brands', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminListBrands);
 router.post('/admin/brands', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('brands'), CatalogueController_js_1.CatalogueController.adminCreateBrand);
 router.put('/admin/brands/:id', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('brands'), CatalogueController_js_1.CatalogueController.adminUpdateBrand);
@@ -36,8 +38,8 @@ router.put('/admin/categories/:id', auth_middleware_js_1.authenticateAdmin, (0, 
 router.get('/admin/models', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminListModels);
 router.post('/admin/models', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('devices'), CatalogueController_js_1.CatalogueController.adminCreateModel);
 router.put('/admin/models/:id', auth_middleware_js_1.authenticateAdmin, (0, StorageService_js_1.persistBodyImages)('devices'), CatalogueController_js_1.CatalogueController.adminUpdateModel);
-router.delete('/admin/models/:id', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminDeleteModel);
-router.delete('/admin/models/:id/archive', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminArchiveModel);
+router.delete('/admin/models/:id', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), CatalogueController_js_1.CatalogueController.adminDeleteModel);
+router.delete('/admin/models/:id/archive', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), CatalogueController_js_1.CatalogueController.adminArchiveModel);
 router.post('/admin/models/:id/variants', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminCreateVariant);
 // Admin Refurbished / Buy Phones Store Management
 router.get('/admin/refurbished', auth_middleware_js_1.authenticateAdmin, CatalogueController_js_1.CatalogueController.adminListRefurbishedProducts);

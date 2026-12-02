@@ -43,7 +43,12 @@ const displayNumber = (n?: string) => (n ? String(n).replace(/^REV-/i, 'GENIE-')
 
 /** "GENIE-2026-1011", "genie 2026 1011", a QR link ".../partner?r=GENIE-2026-1011" or the Mongo id. */
 const findRequest = async (ref: string) => {
-  const raw = decodeURIComponent(String(ref || '')).trim();
+  let raw: string;
+  try {
+    raw = decodeURIComponent(String(ref || '')).trim();
+  } catch {
+    return null;
+  }
   if (mongoose.Types.ObjectId.isValid(raw) && /^[a-f0-9]{24}$/i.test(raw)) return BuybackRequestModel.findById(raw);
   const match = /(?:GENIE|REV)[\s-]*(\d{4})[\s-]*(\d{3,6})/i.exec(raw) || /^(\d{4})[\s-]*(\d{3,6})$/.exec(raw);
   if (!match) return null;
@@ -142,14 +147,20 @@ export class PartnerController {
       }
       const ok = await TokenService.comparePassword(pin, employee.partnerPinHash);
       if (!ok) {
-        const attempts = (employee.partnerFailedAttempts || 0) + 1;
-        const lock = attempts >= MAX_WRONG_PINS;
-        await EmployeeModel.updateOne(
+        // Atomic increment so concurrent wrong-PIN bursts cannot lose attempt counts
+        const bumped = await EmployeeModel.findOneAndUpdate(
           { _id: employee._id },
-          lock
-            ? { $set: { partnerFailedAttempts: 0, partnerLockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } }
-            : { $set: { partnerFailedAttempts: attempts } }
-        );
+          { $inc: { partnerFailedAttempts: 1 } },
+          { new: true }
+        ).select('+partnerFailedAttempts');
+        const attempts = bumped?.partnerFailedAttempts ?? 1;
+        const lock = attempts >= MAX_WRONG_PINS;
+        if (lock) {
+          await EmployeeModel.updateOne(
+            { _id: employee._id, partnerFailedAttempts: { $gte: MAX_WRONG_PINS } },
+            { $set: { partnerFailedAttempts: 0, partnerLockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } }
+          );
+        }
         return next(
           new AppError(
             lock
@@ -196,7 +207,9 @@ export class PartnerController {
       const request = await findRequest(req.params.ref);
       if (!request) return next(new AppError('No booking found with this number. Check the number and try again.', 404));
       const view = await requestView(request);
-      const pricing = await DoorstepPricing.quote(request, { condition: view.customerCondition });
+      const declaredRaw = request.declaredCondition as any;
+      const declaredCondition = declaredRaw?.toObject ? declaredRaw.toObject() : declaredRaw || {};
+      const pricing = await DoorstepPricing.quote(request, { condition: declaredCondition });
       res.status(200).json({ success: true, data: { ...view, pricing, notBuyableReasons: NOT_BUYABLE_REASONS } });
     } catch (err) {
       next(err);

@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { IndiaStateModel, IndiaLocationModel } from '../../infrastructure/database/models/IndiaLocation.js';
 import { MapplsGeocoder, MapplsError } from '../../infrastructure/geo/MapplsGeocoder.js';
 import { PincodeDirectory } from '../../infrastructure/geo/PincodeDirectory.js';
+import { escapeRegex } from '../../shared/regex.js';
 
 export class GeoController {
   /**
@@ -10,10 +11,11 @@ export class GeoController {
    */
   static async getStates(req: Request, res: Response) {
     try {
-      const q = (req.query.q as string || '').trim();
+      const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const safeQ = escapeRegex(q);
       let filter = {};
       if (q) {
-        filter = { name: { $regex: `^${q}`, $options: 'i' } };
+        filter = { name: { $regex: `^${safeQ}`, $options: 'i' } };
       }
 
       const states = await IndiaStateModel.find(filter).sort({ displayOrder: 1, name: 1 });
@@ -21,7 +23,7 @@ export class GeoController {
       // Fallback if not found by prefix, try contains
       if (states.length === 0 && q) {
         const fallbackStates = await IndiaStateModel.find({
-          name: { $regex: q, $options: 'i' },
+          name: { $regex: safeQ, $options: 'i' },
         }).sort({ name: 1 });
         return res.status(200).json({ success: true, count: fallbackStates.length, data: fallbackStates });
       }
@@ -39,15 +41,16 @@ export class GeoController {
    */
   static async getCities(req: Request, res: Response) {
     try {
-      const q = (req.query.q as string || '').trim();
-      const state = (req.query.state as string || '').trim();
+      const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+      const safeState = escapeRegex(state);
 
       const filter: any = {};
       if (state) {
-        filter.state = { $regex: `^${state}$`, $options: 'i' };
+        filter.state = { $regex: `^${safeState}$`, $options: 'i' };
       }
       if (q) {
-        const safeQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const safeQ = escapeRegex(q);
         filter.city = { $regex: safeQ, $options: 'i' };
       }
 
@@ -71,7 +74,7 @@ export class GeoController {
         try {
           const fuzzyFilter: any = { city: { $regex: relaxedPattern, $options: 'i' } };
           if (state) {
-            fuzzyFilter.state = { $regex: `^${state}$`, $options: 'i' };
+            fuzzyFilter.state = { $regex: `^${safeState}$`, $options: 'i' };
           }
           cities = await IndiaLocationModel.find(fuzzyFilter)
             .sort({ isPopular: -1, city: 1 })

@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { PartnerController } from '../controllers/PartnerController.js';
-import { authenticateAdmin, authenticatePartner } from '../middlewares/auth.middleware.js';
+import { authenticateAdmin, authenticatePartner, requireAdminRoles } from '../middlewares/auth.middleware.js';
 import { authLimiter } from '../middlewares/rateLimiter.middleware.js';
+import { AdminRole } from '../../shared/types.js';
 
 /**
  * Pickup partner app (genietn.in/partner): partners check the device at the customer's door and
@@ -12,7 +13,7 @@ const router = Router();
 // Admin (registered first so "admin" is never read as a request number)
 router.get('/admin/checks', authenticateAdmin, PartnerController.adminListChecks);
 router.get('/admin/requests/:id/checks', authenticateAdmin, PartnerController.adminRequestChecks);
-router.put('/admin/employees/:id/access', authenticateAdmin, PartnerController.adminSetAccess);
+router.put('/admin/employees/:id/access', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), PartnerController.adminSetAccess);
 
 // Partner
 router.post('/login', authLimiter, PartnerController.login);

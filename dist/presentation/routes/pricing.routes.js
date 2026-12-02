@@ -7,7 +7,7 @@ const auth_middleware_js_1 = require("../middlewares/auth.middleware.js");
 const types_js_1 = require("../../shared/types.js");
 const router = (0, express_1.Router)();
 router.get('/model/:modelId', auth_middleware_js_1.authenticateAdmin, PricingController_js_1.PricingController.getPricingRuleForModel);
-router.put('/model/:modelId', auth_middleware_js_1.authenticateAdmin, PricingController_js_1.PricingController.updatePricingRule);
+router.put('/model/:modelId', auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN), PricingController_js_1.PricingController.updatePricingRule);
 router.get('/history/:modelId', auth_middleware_js_1.authenticateAdmin, PricingController_js_1.PricingController.getPricingHistory);
 // Turncash price check: scan turncash.in now, compare every phone price, update the chosen ones
 const priceAdmin = [auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN)];

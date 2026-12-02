@@ -113,13 +113,7 @@ export class PricingController {
       const previousVersion = existingRule ? existingRule.version : 0;
       const newVersion = previousVersion + 1;
 
-      // Mark previous rule as superseded
-      if (existingRule) {
-        existingRule.isActive = false;
-        await existingRule.save();
-      }
-
-      // Create new immutable versioned pricing rule
+      // Create new immutable versioned pricing rule FIRST so validation errors do not deactivate the active rule
       const newRule = await PricingRuleModel.create({
         modelId,
         variantId,
@@ -136,6 +130,14 @@ export class PricingController {
         effectiveFrom: new Date(),
         updatedByAdminId: req.admin?.id,
       } as any);
+
+      // Supersede prior active rule(s) only after replacement succeeds
+      if (existingRule) {
+        const supersedeFilter = variantId
+          ? { modelId, variantId, _id: { $ne: newRule._id }, isActive: true }
+          : { modelId, _id: { $ne: newRule._id }, isActive: true, $or: [{ variantId: null }, { variantId: { $exists: false } }] };
+        await PricingRuleModel.updateMany(supersedeFilter, { $set: { isActive: false } });
+      }
 
       // Phone-age % are kept on the model (shared with the model editor)
       const deviceAge = ValuationEngine.sanitizeDeviceAgePercentages(deductionPercentages?.deviceAge);

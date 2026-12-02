@@ -139,6 +139,7 @@ export class DoorstepPricing {
         customDeductions: configRule.customDeductions,
         customPercentages: configRule.customPercentages,
         minScrapPrice: configRule.minScrapPrice,
+        customScrapFloor: configRule.customScrapFloor,
         deductions: configRule.deductions,
         deductionPercentages: configRule.deductionPercentages,
         deviceAgeDeductions: model.deviceAgeDeductions,
@@ -147,7 +148,8 @@ export class DoorstepPricing {
         isActive: true,
         effectiveFrom: configRule.effectiveFrom || new Date(),
       },
-      normalizeForEngine(condition)
+      normalizeForEngine(condition),
+      DevicePriceResolver.engineConfig(configRule)
     );
     return {
       amount: valuation.finalCalculatedAmount,

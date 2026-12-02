@@ -7,14 +7,17 @@ import { PricingRuleModel } from '../../infrastructure/database/models/PricingRu
 import { CategoryModel } from '../../infrastructure/database/models/Category.js';
 import { RefurbishedProductModel, DeviceGrade } from '../../infrastructure/database/models/RefurbishedProduct.js';
 import { BannerModel } from '../../infrastructure/database/models/Banner.js';
+import { AppSettingModel } from '../../infrastructure/database/models/AppSetting.js';
 import { InvoiceModel } from '../../infrastructure/database/models/Invoice.js';
 import { ValuationEngine, calculatePrice } from '../../domain/services/ValuationEngine.js';
 import { AppError } from '../../shared/types.js';
+import { escapeRegex } from '../../shared/regex.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
 import { DevicePriceResolver } from '../../infrastructure/pricing/DevicePriceResolver.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { newBuyOrderAlert } from '../../infrastructure/notifications/adminAlerts.js';
+import { allocateNextSequence, createWithUniqueSequence, findMaxSequenceSuffix } from '../../infrastructure/database/sequence.js';
 
 const BANNER_FIELDS = [
   'tag', 'title', 'subtitle', 'badge', 'color1', 'color2', 'icon', 'imageUrl', 'sourceImageUrl', 'imageAdjust',
@@ -63,6 +66,23 @@ const bannerInput = (body: any) => {
 const bannerHasContent = (b: { imageUrl?: unknown; title?: unknown }) =>
   Boolean((typeof b.imageUrl === 'string' && b.imageUrl.trim()) || (typeof b.title === 'string' && b.title.trim()));
 const BANNER_EMPTY = 'Add a banner photo, or a title for a text banner.';
+const BANNER_SETTINGS_KEY = 'banner_carousel';
+const DEFAULT_BANNER_SWIPE_SECONDS = 5;
+
+const parseAutoSwipeSeconds = (raw: unknown): number | null => {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  if (n === 0) return 0;
+  if (n < 1 || n > 60) return null;
+  return Math.round(n * 10) / 10;
+};
+
+const getBannerCarouselSettings = async (): Promise<{ autoSwipeSeconds: number }> => {
+  const doc = await AppSettingModel.findOne({ key: BANNER_SETTINGS_KEY }).lean();
+  const parsed = parseAutoSwipeSeconds(doc?.value?.autoSwipeSeconds);
+  return { autoSwipeSeconds: parsed ?? DEFAULT_BANNER_SWIPE_SECONDS };
+};
 
 export class CatalogueController {
   // --- Public Customer Endpoints ---
@@ -88,13 +108,20 @@ export class CatalogueController {
       const { brandId } = req.params;
       let targetBrandId: any = brandId;
       if (!mongoose.Types.ObjectId.isValid(brandId)) {
-        const cleanSlug = brandId.split('-')[0].toLowerCase();
-        const brandDoc = await BrandModel.findOne({
+        const rawSlug = brandId.trim().toLowerCase();
+        const escapedName = escapeRegex(brandId.trim());
+        let brandDoc = await BrandModel.findOne({
           $or: [
-            { slug: cleanSlug },
-            { name: new RegExp(`^${cleanSlug}$`, 'i') }
-          ]
+            { slug: rawSlug },
+            { name: new RegExp(`^${escapedName}$`, 'i') },
+          ],
         });
+        if (!brandDoc && rawSlug.includes('-')) {
+          const baseSlug = rawSlug.split('-')[0];
+          if (baseSlug) {
+            brandDoc = await BrandModel.findOne({ slug: baseSlug });
+          }
+        }
         if (brandDoc) {
           targetBrandId = brandDoc._id;
         } else {
@@ -140,8 +167,8 @@ export class CatalogueController {
       } else {
         model = await SmartphoneModel.findOne({
           $or: [
-            { slug: modelId },
-            { name: new RegExp(`^${modelId}$`, 'i') }
+            { slug: modelId.toLowerCase() },
+            { name: new RegExp(`^${escapeRegex(modelId)}$`, 'i') }
           ]
         }).populate('brandId', 'name logoUrl');
       }
@@ -231,8 +258,8 @@ export class CatalogueController {
           : 0;
       const storageModifier = resolved ? resolved.variantAdjustment : 0;
 
-      // 2. Fallback estimated base price from model name or standard tier if not resolved
-      if (!effectiveBasePrice) {
+      // 2. Fallback estimated base price only when the model is not resolved from catalogue
+      if (!resolved && !effectiveBasePrice) {
         const lowerName = (modelName || modelId || '').toLowerCase();
         if (lowerName.includes('pro max') || lowerName.includes('ultra')) {
           effectiveBasePrice = 65000;
@@ -277,25 +304,54 @@ export class CatalogueController {
           : undefined
       );
 
-      const resolvedBox = declaredCondition?.hasOriginalBox ?? (hasOriginalBox === true || hasOriginalBox === 'true' || req.body.box_same_imei === true);
-      const resolvedCharger = declaredCondition?.hasOriginalCharger ?? (hasOriginalCharger === true || hasOriginalCharger === 'true' || req.body.original_charger === true);
-      const resolvedBill = declaredCondition?.hasValidBill ?? declaredCondition?.bill_same_imei ?? (
-        hasValidBill === true || hasValidBill === 'true' || req.body.bill_same_imei === true ||
-        (req.body.hasValidWarranty !== undefined ? (req.body.hasValidWarranty === true || req.body.hasValidWarranty === 'true') : false) ||
-        (basicQuestions?.hasValidWarranty !== undefined ? (basicQuestions.hasValidWarranty === true || basicQuestions.hasValidWarranty === 'true') : false)
-      );
+      const toBool = (v: unknown) => v === true || v === 'true';
+      const resolvedBox =
+        declaredCondition?.hasOriginalBox !== undefined
+          ? toBool(declaredCondition.hasOriginalBox)
+          : declaredCondition?.box_same_imei !== undefined
+            ? toBool(declaredCondition.box_same_imei)
+            : req.body.hasOriginalBox !== undefined
+              ? toBool(req.body.hasOriginalBox)
+              : req.body.box_same_imei !== undefined
+                ? toBool(req.body.box_same_imei)
+                : toBool(hasOriginalBox);
+      const resolvedCharger =
+        declaredCondition?.hasOriginalCharger !== undefined
+          ? toBool(declaredCondition.hasOriginalCharger)
+          : declaredCondition?.original_charger !== undefined
+            ? toBool(declaredCondition.original_charger)
+            : req.body.hasOriginalCharger !== undefined
+              ? toBool(req.body.hasOriginalCharger)
+              : req.body.original_charger !== undefined
+                ? toBool(req.body.original_charger)
+                : toBool(hasOriginalCharger);
+      const resolvedBill =
+        declaredCondition?.hasValidBill !== undefined
+          ? toBool(declaredCondition.hasValidBill)
+          : declaredCondition?.bill_same_imei !== undefined
+            ? toBool(declaredCondition.bill_same_imei)
+            : req.body.hasValidBill !== undefined
+              ? toBool(req.body.hasValidBill)
+              : req.body.bill_same_imei !== undefined
+                ? toBool(req.body.bill_same_imei)
+                : req.body.hasValidWarranty !== undefined
+                  ? toBool(req.body.hasValidWarranty)
+                  : basicQuestions?.hasValidWarranty !== undefined
+                    ? toBool(basicQuestions.hasValidWarranty)
+                    : false;
 
+      // Keep legacy defaults BEFORE declaredCondition/req.body so declaredCondition legacy fields are never overwritten
       const fullCondition: any = {
+        displayCondition,
+        bodyCondition,
+        batteryHealth,
+        functionalFaults,
         ...req.body,
         ...(declaredCondition || {}),
         basicQuestions: resolvedBasicQuestions,
         backPanelCondition: resolvedBackPanel,
         sidePanelCondition: resolvedSidePanel,
         hardwareFaults: resolvedHardwareFaults,
-        displayCondition: displayCondition || 'FLAWLESS',
-        bodyCondition: bodyCondition || 'FLAWLESS',
-        batteryHealth: batteryHealth || 'ABOVE_85',
-        functionalFaults: functionalFaults || {},
         hasOriginalBox: !!resolvedBox,
         hasOriginalCharger: !!resolvedCharger,
         hasValidBill: !!resolvedBill,
@@ -312,6 +368,7 @@ export class CatalogueController {
         ruleBasePrice: pricingRule?.basePrice,
         basePrice: effectiveBasePrice,
         storagePriceAdjustment: storageModifier,
+        customScrapFloor: pricingRule?.customScrapFloor,
         version: pricingRule?.version || 1,
       };
       const phoneData = ValuationEngine.mapDbToPhone(ruleForEngine);
@@ -320,9 +377,7 @@ export class CatalogueController {
       const engineInput = ValuationEngine.mapConditionToEngineInput(fullCondition);
 
       // STEP 5: Config with criticalKeys if configured in DB
-      const engineConfig = {
-        criticalKeys: (pricingRule as any)?.criticalKeys ?? (pricingRule as any)?.criticalFaults ?? undefined,
-      };
+      const engineConfig = DevicePriceResolver.engineConfig(pricingRule);
 
       // STEP 2 & 6: Authoritative calculation using calculatePrice
       const engineResult = calculatePrice(phoneData, engineInput, engineConfig);
@@ -534,13 +589,16 @@ export class CatalogueController {
       if (req.body && 'deviceAgeDeductions' in req.body) {
         req.body.deviceAgeDeductions = ValuationEngine.sanitizeDeviceAgePercentages(req.body.deviceAgeDeductions) || {};
       }
-      const model = await SmartphoneModel.findByIdAndUpdate(id, req.body, { new: true });
+      const model = await SmartphoneModel.findByIdAndUpdate(id, req.body, { new: true, runValidators: true });
       if (!model) return next(new AppError('Model not found', 404));
 
       // Sync variants if provided
       if (Array.isArray(req.body.variants)) {
         await StorageVariantModel.deleteMany({ modelId: model._id });
-        await PricingRuleModel.deleteMany({ modelId: model._id, storageVariantId: { $ne: null } });
+        await PricingRuleModel.deleteMany({
+          modelId: model._id,
+          $or: [{ storageVariantId: { $ne: null } }, { variantId: { $ne: null } }],
+        });
         for (const v of req.body.variants) {
           if (!v.capacity) continue;
           const variant = await StorageVariantModel.create({
@@ -554,6 +612,7 @@ export class CatalogueController {
           await PricingRuleModel.create({
             modelId: model._id,
             storageVariantId: variant._id,
+            variantId: variant._id,
             basePrice: model.basePrice,
             storagePriceAdjustment: Number(v.priceModifier) || 0,
             version: 1,
@@ -562,7 +621,7 @@ export class CatalogueController {
         }
       }
 
-      if (req.body.basePrice) {
+      if (req.body.basePrice !== undefined && req.body.basePrice !== null && Number.isFinite(Number(req.body.basePrice))) {
         await PricingRuleModel.updateMany(
           { modelId: model._id },
           { $set: { basePrice: Number(req.body.basePrice) } }
@@ -679,8 +738,8 @@ export class CatalogueController {
   public static async getCategories(req: Request, res: Response, next: NextFunction) {
     try {
       let categories = await CategoryModel.find({ isActive: true }).sort({ displayOrder: 1 });
-      if (categories.length === 0) {
-        // Default official categories
+      if (categories.length === 0 && (await CategoryModel.countDocuments()) === 0) {
+        // Default official categories (only when collection is truly empty)
         const defaults = [
           { name: 'Mobile Phones', slug: 'mobile', iconName: 'phone_android', description: 'Instant valuation & free doorstep pickup', isActive: true, displayOrder: 1, badgeText: 'Most Popular' },
           { name: 'Laptops', slug: 'laptop', iconName: 'laptop_chromebook', description: 'MacBook, Dell, HP, ThinkPad & more', isActive: true, displayOrder: 2, badgeText: 'High Value' },
@@ -705,10 +764,10 @@ export class CatalogueController {
       const query: any = { inStock: true };
 
       if (category && typeof category === 'string' && category !== 'all' && category !== 'ALL') {
-        query.category = new RegExp(category, 'i');
+        query.category = new RegExp(escapeRegex(category), 'i');
       }
       if (brand && typeof brand === 'string' && brand !== 'ALL') {
-        query.brand = new RegExp(brand, 'i');
+        query.brand = new RegExp(escapeRegex(brand), 'i');
       }
       if (grade && typeof grade === 'string') {
         query.grade = grade;
@@ -717,17 +776,26 @@ export class CatalogueController {
         query.salePrice = { $lte: Number(maxPrice) };
       }
       if (search && typeof search === 'string' && search.trim() !== '') {
+        const safeSearch = escapeRegex(search.trim());
         query.$or = [
-          { name: new RegExp(search.trim(), 'i') },
-          { brand: new RegExp(search.trim(), 'i') },
-          { offerTag: new RegExp(search.trim(), 'i') },
+          { name: new RegExp(safeSearch, 'i') },
+          { brand: new RegExp(safeSearch, 'i') },
+          { offerTag: new RegExp(safeSearch, 'i') },
         ];
       }
 
       let products = await RefurbishedProductModel.find(query).sort({ isFeatured: -1, createdAt: -1 });
 
-      if (products.length === 0 && !search && !brand && !grade && !maxPrice) {
-        // Seed default high-quality second-hand inventory across all brands
+      if (
+        products.length === 0 &&
+        !search &&
+        !brand &&
+        !grade &&
+        !maxPrice &&
+        (!category || category === 'all' || category === 'ALL') &&
+        (await RefurbishedProductModel.countDocuments()) === 0
+      ) {
+        // Seed default high-quality second-hand inventory only when the collection is completely empty
         const defaultRefurbished = [
           {
             name: 'iPhone 15 Pro',
@@ -914,19 +982,20 @@ export class CatalogueController {
       const { search, brand, category, inStock } = req.query;
       const query: any = {};
       if (brand && typeof brand === 'string' && brand !== 'ALL') {
-        query.brand = new RegExp(`^${brand}$`, 'i');
+        query.brand = new RegExp(`^${escapeRegex(brand)}$`, 'i');
       }
       if (category && typeof category === 'string' && category !== 'ALL') {
-        query.category = new RegExp(category, 'i');
+        query.category = new RegExp(escapeRegex(category), 'i');
       }
       if (inStock !== undefined && inStock !== 'ALL' && inStock !== '') {
         query.inStock = String(inStock) === 'true';
       }
       if (search && typeof search === 'string' && search.trim() !== '') {
+        const safeSearch = escapeRegex(search.trim());
         query.$or = [
-          { name: new RegExp(search.trim(), 'i') },
-          { brand: new RegExp(search.trim(), 'i') },
-          { offerTag: new RegExp(search.trim(), 'i') },
+          { name: new RegExp(safeSearch, 'i') },
+          { brand: new RegExp(safeSearch, 'i') },
+          { offerTag: new RegExp(safeSearch, 'i') },
         ];
       }
       const products = await RefurbishedProductModel.find(query).sort({ createdAt: -1 });
@@ -1214,7 +1283,8 @@ export class CatalogueController {
         banners = await BannerModel.insertMany(defaultBanners);
       }
 
-      res.status(200).json({ success: true, data: banners });
+      const settings = await getBannerCarouselSettings();
+      res.status(200).json({ success: true, data: banners, settings });
     } catch (err) {
       next(err);
     }
@@ -1222,8 +1292,42 @@ export class CatalogueController {
 
   public static async adminListBanners(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
     try {
-      const banners = await BannerModel.find().sort({ displayOrder: 1, createdAt: -1 });
-      res.status(200).json({ success: true, data: banners });
+      const [banners, settings] = await Promise.all([
+        BannerModel.find().sort({ displayOrder: 1, createdAt: -1 }),
+        getBannerCarouselSettings(),
+      ]);
+      res.status(200).json({ success: true, data: banners, settings });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async adminUpdateBannerSettings(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const parsed = parseAutoSwipeSeconds(req.body?.autoSwipeSeconds);
+      if (parsed === null) {
+        return next(new AppError('Please choose between 1 and 60 seconds (or 0 to pause auto-swipe).', 400));
+      }
+      await AppSettingModel.findOneAndUpdate(
+        { key: BANNER_SETTINGS_KEY },
+        { $set: { value: { autoSwipeSeconds: parsed }, updatedByAdminId: req.admin?.id } },
+        { upsert: true, new: true }
+      );
+      await logAuditEvent({
+        req,
+        actorType: 'ADMIN',
+        actorId: req.admin?.id || 'system',
+        actorEmail: req.admin?.email || 'admin',
+        action: 'UPDATE_BANNER_SETTINGS',
+        resourceType: 'AppSetting',
+        resourceId: BANNER_SETTINGS_KEY,
+        diff: { autoSwipeSeconds: parsed },
+      });
+      res.status(200).json({
+        success: true,
+        message: parsed === 0 ? 'Auto-swipe paused (manual swipe only).' : `Banners set to swipe every ${parsed}s.`,
+        data: { autoSwipeSeconds: parsed },
+      });
     } catch (err) {
       next(err);
     }
@@ -1381,15 +1485,109 @@ export class CatalogueController {
   // --- Orders & Invoices Management ---
   public static async createOrderInvoice(req: Request, res: Response, next: NextFunction) {
     try {
-      const invoiceData = req.body;
-      if (!invoiceData.invoiceNumber) {
-        invoiceData.invoiceNumber = `GENIE-INV-${Math.floor(100000 + Math.random() * 900000)}`;
-      }
-      if (!invoiceData.orderNumber) {
-        invoiceData.orderNumber = `GENIE-${Date.now().toString().slice(-6)}`;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const {
+        customerName,
+        customerPhone,
+        customerEmail,
+        shippingAddress,
+        addressTag,
+        productId,
+        paymentMethod,
+      } = body;
+
+      if (
+        typeof customerName !== 'string' || !customerName.trim() ||
+        typeof customerPhone !== 'string' || !customerPhone.trim() ||
+        typeof customerEmail !== 'string' || !customerEmail.trim() ||
+        typeof shippingAddress !== 'string' || !shippingAddress.trim()
+      ) {
+        return next(new AppError('Customer name, phone, email, and shipping address are required.', 400));
       }
 
-      const invoice = await InvoiceModel.create(invoiceData);
+      const rawQty = body.quantity === undefined ? 1 : Number(body.quantity);
+      if (!Number.isInteger(rawQty) || rawQty < 1 || rawQty > 20) {
+        return next(new AppError('Quantity must be a whole number between 1 and 20.', 400));
+      }
+
+      let productName: string;
+      let brand: string;
+      let storage = typeof body.storage === 'string' && body.storage.trim() ? body.storage.trim() : '128GB';
+      let color = typeof body.color === 'string' && body.color.trim() ? body.color.trim() : 'Standard';
+      let grade = typeof body.grade === 'string' && body.grade.trim() ? body.grade.trim() : 'EXCELLENT';
+      let unitPrice: number;
+
+      if (productId !== undefined && productId !== null && productId !== '') {
+        if (typeof productId !== 'string' || !mongoose.Types.ObjectId.isValid(productId)) {
+          return next(new AppError('Invalid product identifier.', 400));
+        }
+        const product = await RefurbishedProductModel.findById(productId).lean();
+        if (!product) {
+          return next(new AppError('Selected product was not found.', 404));
+        }
+        if (!product.inStock) {
+          return next(new AppError('Selected product is currently out of stock.', 409));
+        }
+        productName = product.name;
+        brand = product.brand;
+        storage = product.storage || storage;
+        color = product.color || color;
+        grade = product.grade || grade;
+        unitPrice = Number(product.salePrice);
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+          return next(new AppError('Selected product does not have a valid sale price.', 400));
+        }
+      } else {
+        if (
+          typeof body.productName !== 'string' || !body.productName.trim() ||
+          typeof body.brand !== 'string' || !body.brand.trim()
+        ) {
+          return next(new AppError('Product name and brand are required.', 400));
+        }
+        unitPrice = Number(body.unitPrice);
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+          return next(new AppError('Unit price must be a positive amount.', 400));
+        }
+        productName = body.productName.trim();
+        brand = body.brand.trim();
+      }
+
+      const totalAmount = Math.round(unitPrice * rawQty);
+      const year = new Date().getFullYear();
+      const orderSeq = await allocateNextSequence(
+        `buy-order-${year}`,
+        () => findMaxSequenceSuffix(InvoiceModel, 'orderNumber', new RegExp(`^GENIE-${year}-(\\d+)$`, 'i'), 1000)
+      );
+      const orderNumber = `GENIE-${year}-${orderSeq}`;
+
+      const { doc: invoice } = await createWithUniqueSequence<any>({
+        model: InvoiceModel,
+        field: 'invoiceNumber',
+        counterKey: `buy-invoice-${year}`,
+        formatNumber: (seq) => `GENIE-INV-${year}-${seq}`,
+        extractPattern: new RegExp(`^GENIE-INV-${year}-(\\d+)$`, 'i'),
+        defaultFloor: 1000,
+        buildDoc: (invoiceNumber) => ({
+          invoiceNumber,
+          orderNumber,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          customerEmail: customerEmail.toLowerCase().trim(),
+          shippingAddress: shippingAddress.trim(),
+          addressTag: typeof addressTag === 'string' && addressTag.trim() ? addressTag.trim() : 'Home',
+          productName,
+          brand,
+          storage,
+          color,
+          grade,
+          quantity: rawQty,
+          unitPrice,
+          totalAmount,
+          paymentMethod: typeof paymentMethod === 'string' && paymentMethod.trim() ? paymentMethod.trim() : 'Cash on Delivery (COD)',
+          status: 'CONFIRMED',
+        }),
+      });
+
       // Email the team about the new Buy order (not awaited)
       void NotificationService.emailAdmins(newBuyOrderAlert(invoice.toObject()));
       res.status(201).json({

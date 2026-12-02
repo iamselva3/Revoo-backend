@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 import app from '../../app.js';
 import { AdminUserModel } from '../../infrastructure/database/models/AdminUser.js';
 import { BannerModel } from '../../infrastructure/database/models/Banner.js';
+import { AppSettingModel } from '../../infrastructure/database/models/AppSetting.js';
 import { StorageService } from '../../infrastructure/storage/StorageService.js';
 import { TokenService } from '../../infrastructure/security/tokenService.js';
 import { AdminRole } from '../../shared/types.js';
@@ -34,7 +35,9 @@ describe('banners', () => {
     await mongo.stop();
   });
 
-  beforeEach(() => BannerModel.deleteMany({}));
+  beforeEach(async () => {
+    await Promise.all([BannerModel.deleteMany({}), AppSettingModel.deleteMany({})]);
+  });
 
   it('a photo alone is a banner: no tag, title or subtitle needed', async () => {
     const res = await request(app).post('/api/v1/catalogue/admin/banners').set(admin()).send({ tag: '  ', title: '', subtitle: '', badge: '', imageUrl: PHOTO, linkUrl: '/buy', isActive: true, displayOrder: 1 });
@@ -133,5 +136,26 @@ describe('banners', () => {
       expect(res.body.data).toEqual([]);
     }
     expect(await BannerModel.countDocuments()).toBe(3);
+  });
+
+  it('stores and serves configurable banner auto-swipe seconds (default 5s, 0 pauses)', async () => {
+    const initial = await request(app).get('/api/v1/catalogue/banners');
+    expect(initial.status).toBe(200);
+    expect(initial.body.settings).toEqual({ autoSwipeSeconds: 5 });
+
+    const invalid = await request(app).put('/api/v1/catalogue/admin/banners/settings').set(admin()).send({ autoSwipeSeconds: 120 });
+    expect(invalid.status).toBe(400);
+
+    const saved = await request(app).put('/api/v1/catalogue/admin/banners/settings').set(admin()).send({ autoSwipeSeconds: 8 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toEqual({ autoSwipeSeconds: 8 });
+
+    const fetched = await request(app).get('/api/v1/catalogue/banners');
+    expect(fetched.status).toBe(200);
+    expect(fetched.body.settings).toEqual({ autoSwipeSeconds: 8 });
+
+    const paused = await request(app).put('/api/v1/catalogue/admin/banners/settings').set(admin()).send({ autoSwipeSeconds: 0 });
+    expect(paused.status).toBe(200);
+    expect(paused.body.data).toEqual({ autoSwipeSeconds: 0 });
   });
 });

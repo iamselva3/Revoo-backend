@@ -8,11 +8,18 @@ const mongoose_1 = __importDefault(require("mongoose"));
 const SmartphoneModel_js_1 = require("../database/models/SmartphoneModel.js");
 const StorageVariant_js_1 = require("../database/models/StorageVariant.js");
 const PricingRule_js_1 = require("../database/models/PricingRule.js");
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const regex_js_1 = require("../../shared/regex.js");
 const normalizeCapacity = (value) => value.toLowerCase().replace(/\s+/g, '');
 const ruleVariantId = (rule) => {
     const id = rule?.variantId ?? rule?.storageVariantId;
     return id ? String(id) : null;
+};
+const hasConfiguredValue = (v) => {
+    if (v === null || v === undefined || v === '')
+        return false;
+    if (typeof v !== 'object')
+        return true;
+    return Object.values(v).some((child) => hasConfiguredValue(child));
 };
 const hasEngineConfig = (rule) => Boolean(rule &&
     (rule.customDeductions ||
@@ -20,8 +27,14 @@ const hasEngineConfig = (rule) => Boolean(rule &&
         rule.minScrapPrice ||
         rule.customScrapFloor ||
         rule.criticalKeys ||
-        rule.criticalFaults));
+        rule.criticalFaults ||
+        hasConfiguredValue(rule.deductionPercentages) ||
+        rule.deductions?.basicQuestions?.displayNotOriginal != null));
 class DevicePriceResolver {
+    static engineConfig(rule) {
+        const criticalKeys = rule?.criticalKeys ?? rule?.criticalFaults;
+        return Array.isArray(criticalKeys) && criticalKeys.length > 0 ? { criticalKeys } : {};
+    }
     static variantPrice(model, variant) {
         const base = Number(model?.basePrice) || 0;
         const modifier = Number(variant?.priceModifier) || 0;
@@ -70,7 +83,7 @@ class DevicePriceResolver {
             const bySlugOrName = await SmartphoneModel_js_1.SmartphoneModel.findOne({
                 $or: [
                     { slug: candidate.toLowerCase() },
-                    { name: new RegExp(`^${escapeRegex(candidate)}$`, 'i') },
+                    { name: new RegExp(`^${(0, regex_js_1.escapeRegex)(candidate)}$`, 'i') },
                 ],
             }).populate('brandId', 'name logoUrl');
             if (bySlugOrName)

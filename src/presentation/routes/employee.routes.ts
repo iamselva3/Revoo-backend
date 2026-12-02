@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { EmployeeController } from '../controllers/EmployeeController.js';
-import { authenticateAdmin } from '../middlewares/auth.middleware.js';
+import { authenticateAdmin, requireAdminRoles } from '../middlewares/auth.middleware.js';
+import { AdminRole } from '../../shared/types.js';
 
 const router = Router();
 
@@ -10,9 +11,9 @@ router.get('/recommend', authenticateAdmin, EmployeeController.recommendStaff);
 
 // Management CRUD routes
 router.get('/', authenticateAdmin, EmployeeController.listEmployees);
-router.post('/', authenticateAdmin, EmployeeController.createEmployee);
-router.put('/:id', authenticateAdmin, EmployeeController.updateEmployee);
-router.delete('/:id', authenticateAdmin, EmployeeController.deleteEmployee);
+router.post('/', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), EmployeeController.createEmployee);
+router.put('/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), EmployeeController.updateEmployee);
+router.delete('/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), EmployeeController.deleteEmployee);
 
 export default router;
 

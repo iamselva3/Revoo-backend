@@ -572,4 +572,18 @@ describe('ValuationEngine - Dofy Recommerce Master Pricing Tests', () => {
     expect(result.selectedAccBonus).toBe(0);
     expect(result.warrantyVoided).toBe(true); // Voided by touch not working
   });
+
+  test('Regression: empty string displayNotOriginal pct falls back to default, and string "false" isTouchscreenWorking applies', () => {
+    expect(
+      ValuationEngine.displayNotOriginalPctFromRule({
+        basePrice: 50000,
+        deductionPercentages: { basicQuestions: { displayNotOriginal: '' } },
+      })
+    ).toBeUndefined();
+
+    const mapped = ValuationEngine.mapConditionToEngineInput({
+      basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: 'false', isDisplayOriginal: true },
+    });
+    expect(mapped.screenKey).toBe('touch_screen_not_working');
+  });
 });

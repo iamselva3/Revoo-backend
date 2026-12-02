@@ -2,6 +2,13 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EmployeeController = void 0;
 const Employee_js_1 = require("../../infrastructure/database/models/Employee.js");
+const sequence_js_1 = require("../../infrastructure/database/sequence.js");
+const types_js_1 = require("../../shared/types.js");
+const regex_js_1 = require("../../shared/regex.js");
+const UPDATABLE_EMPLOYEE_FIELDS = new Set([
+    'fullName', 'phone', 'email', 'state', 'district', 'assignedPincodes',
+    'role', 'groupName', 'status', 'vehicleType',
+]);
 class EmployeeController {
     /**
      * GET /api/v1/employees
@@ -15,7 +22,7 @@ class EmployeeController {
             const role = (req.query.role || '').trim();
             const filter = {};
             if (district && district !== 'ALL') {
-                filter.district = { $regex: `^${district}$`, $options: 'i' };
+                filter.district = { $regex: `^${(0, regex_js_1.escapeRegex)(district)}$`, $options: 'i' };
             }
             if (status && status !== 'ALL') {
                 filter.status = status;
@@ -140,28 +147,41 @@ class EmployeeController {
     static async createEmployee(req, res, next) {
         try {
             const { fullName, phone, email, district, state = 'Tamil Nadu', assignedPincodes = [], role = 'PICKUP_PARTNER', groupName, status = 'ACTIVE', vehicleType = 'BIKE', } = req.body;
-            if (!fullName || !phone || !district) {
+            if (typeof fullName !== 'string' || !fullName.trim() ||
+                typeof phone !== 'string' || !phone.trim() ||
+                typeof district !== 'string' || !district.trim()) {
                 return res.status(400).json({ success: false, message: 'Name, phone, and district are required' });
             }
-            // Generate next employee code
-            const total = await Employee_js_1.EmployeeModel.countDocuments();
-            const employeeCode = `REV-TN-${String(total + 1).padStart(3, '0')}`;
-            const newEmp = await Employee_js_1.EmployeeModel.create({
-                fullName,
-                employeeCode,
-                phone,
-                email: email || `${fullName.toLowerCase().replace(/\s+/g, '.')}@revoo.com`,
-                state,
-                district,
-                assignedPincodes: Array.isArray(assignedPincodes)
-                    ? assignedPincodes
-                    : String(assignedPincodes).split(',').map((p) => p.trim()).filter(Boolean),
-                role,
-                groupName: groupName || `${district} Regional Squad`,
-                status,
-                vehicleType,
-                completedPickups: 0,
-                rating: 5.0,
+            if (email !== undefined && typeof email !== 'string') {
+                return res.status(400).json({ success: false, message: 'Email must be a string' });
+            }
+            const cleanName = fullName.trim();
+            const { doc: newEmp } = await (0, sequence_js_1.createWithUniqueSequence)({
+                model: Employee_js_1.EmployeeModel,
+                field: 'employeeCode',
+                counterKey: 'employee-code',
+                formatNumber: (seq) => `REV-TN-${String(seq).padStart(3, '0')}`,
+                extractPattern: /^REV-TN-(\d+)$/i,
+                defaultFloor: 0,
+                buildDoc: (generatedCode) => ({
+                    fullName: cleanName,
+                    employeeCode: generatedCode,
+                    phone: phone.trim(),
+                    email: (email && email.trim()) || `${cleanName.toLowerCase().replace(/\s+/g, '.')}@revoo.com`,
+                    state,
+                    district: district.trim(),
+                    assignedPincodes: Array.isArray(assignedPincodes)
+                        ? assignedPincodes
+                        : assignedPincodes
+                            ? String(assignedPincodes).split(',').map((p) => p.trim()).filter(Boolean)
+                            : [],
+                    role,
+                    groupName: groupName || `${district.trim()} Regional Squad`,
+                    status,
+                    vehicleType,
+                    completedPickups: 0,
+                    rating: 5.0,
+                }),
             });
             return res.status(201).json({ success: true, message: 'Pickup partner created successfully', data: newEmp });
         }
@@ -177,11 +197,20 @@ class EmployeeController {
     static async updateEmployee(req, res, next) {
         try {
             const { id } = req.params;
-            const updates = req.body;
+            const body = req.body && typeof req.body === 'object' ? req.body : {};
+            const updates = {};
+            for (const [key, value] of Object.entries(body)) {
+                if (UPDATABLE_EMPLOYEE_FIELDS.has(key)) {
+                    updates[key] = value;
+                }
+            }
+            if (Object.keys(updates).length === 0) {
+                return next(new types_js_1.AppError('No valid employee fields provided to update.', 400));
+            }
             if (updates.assignedPincodes && typeof updates.assignedPincodes === 'string') {
                 updates.assignedPincodes = updates.assignedPincodes.split(',').map((p) => p.trim()).filter(Boolean);
             }
-            const updated = await Employee_js_1.EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true });
+            const updated = await Employee_js_1.EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true });
             if (!updated) {
                 return res.status(404).json({ success: false, message: 'Employee not found' });
             }

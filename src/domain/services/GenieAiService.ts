@@ -126,8 +126,8 @@ export class GenieAiService {
   }
 
   /** Smart offline rule-based fallback answering common customer inquiries */
-  private static getLocalFallbackResponse(query: string, context?: ChatContext): string {
-    const q = query.toLowerCase();
+  private static getLocalFallbackResponse(query: unknown, context?: ChatContext): string {
+    const q = (typeof query === 'string' ? query : String(query ?? '')).toLowerCase();
 
     if (q.includes('sell') || q.includes('phone') || q.includes('mobile') || q.includes('old') || q.includes('price')) {
       return (

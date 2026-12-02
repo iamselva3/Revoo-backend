@@ -986,5 +986,169 @@ describe('REVOO Backend Integration Tests', () => {
       expect((await quote()).body.data.finalPrice).toBe(75000 - 3750); // 5% of 75000
     });
   });
+
+  describe('Security, Workflow & Pricing Bug-Hunter Regressions', () => {
+    test('Signup refuses overwriting an existing OTP customer account lacking a password', async () => {
+      const { UserModel } = await import('../../infrastructure/database/models/User.js');
+      const { UserStatus } = await import('../../shared/types.js');
+      await UserModel.create({
+        email: 'otp.only@revoo.test',
+        fullName: 'Existing OTP User',
+        isVerified: true,
+        status: UserStatus.ACTIVE,
+      });
+
+      const res = await request(app).post('/api/v1/auth/customer/signup').send({
+        fullName: 'Attacker Name',
+        identifier: 'otp.only@revoo.test',
+        password: 'AttackerPassword123!',
+      });
+      expect(res.status).toBe(400);
+    });
+
+    test('Least-privilege role guards block INSPECTOR from pricing, final-offer, payments, and partner-access mutations', async () => {
+      const inspector = await AdminUserModel.create({
+        email: 'inspector.test@revoo.test',
+        fullName: 'Inspector User',
+        passwordHash: await TokenService.hashPassword('Inspector123!'),
+        role: AdminRole.INSPECTOR,
+        isActive: true,
+      });
+      const inspectorToken = TokenService.generateAdminTokenPair({
+        adminId: String(inspector._id),
+        email: inspector.email,
+        role: inspector.role,
+        fullName: inspector.fullName,
+        type: 'ADMIN',
+      }).accessToken;
+
+      const [r1, r2, r3, r4] = await Promise.all([
+        request(app)
+          .put(`/api/v1/pricing/model/${sampleModelId}`)
+          .set('Authorization', `Bearer ${inspectorToken}`)
+          .send({ basePrice: 1 }),
+        request(app)
+          .post(`/api/v1/requests/admin/${sampleModelId}/final-offer`)
+          .set('Authorization', `Bearer ${inspectorToken}`)
+          .send({ finalOfferedAmount: 1000 }),
+        request(app)
+          .post(`/api/v1/requests/admin/${sampleModelId}/payments`)
+          .set('Authorization', `Bearer ${inspectorToken}`)
+          .send({ amount: 1000, paymentMethod: 'UPI', paymentReference: 'REF' }),
+        request(app)
+          .put(`/api/v1/partner/admin/employees/${sampleModelId}/access`)
+          .set('Authorization', `Bearer ${inspectorToken}`)
+          .send({ enabled: true, pin: '123456' }),
+      ]);
+
+      expect(r1.status).toBe(403);
+      expect(r2.status).toBe(403);
+      expect(r3.status).toBe(403);
+      expect(r4.status).toBe(403);
+    });
+
+    test('Regex metacharacters in search/lookup params never throw HTTP 500', async () => {
+      const [brandsRes, geoRes, adminReqRes] = await Promise.all([
+        request(app).get('/api/v1/catalogue/brands/' + encodeURIComponent('(test[') + '/models'),
+        request(app).get('/api/v1/geo/states').query({ q: '(test[' }),
+        request(app)
+          .get('/api/v1/requests/admin')
+          .query({ search: '(test[', page: '0', limit: '-5' })
+          .set('Authorization', `Bearer ${adminToken}`),
+      ]);
+      expect(brandsRes.status).toBe(200);
+      expect(geoRes.status).toBe(200);
+      expect(adminReqRes.status).toBe(200);
+    });
+
+    test('Estimate preserves explicit hasValidBill:false and legacy declaredCondition.displayCondition', async () => {
+      const noBillRes = await request(app).post('/api/v1/catalogue/estimate').send({
+        modelId: sampleModelId,
+        variantId: sampleVariantId,
+        hasValidBill: false,
+        basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: true },
+        screenDisplayCondition: 'NO_SPOT',
+        touchGlassCondition: 'NO_SCRATCH',
+        backPanelCondition: 'NO_DEFECTS',
+        sidePanelCondition: 'NO_DEFECTS',
+        hasOriginalBox: true,
+        hasOriginalCharger: true,
+      });
+      const withBillRes = await request(app).post('/api/v1/catalogue/estimate').send({
+        modelId: sampleModelId,
+        variantId: sampleVariantId,
+        hasValidBill: true,
+        basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: true },
+        screenDisplayCondition: 'NO_SPOT',
+        touchGlassCondition: 'NO_SCRATCH',
+        backPanelCondition: 'NO_DEFECTS',
+        sidePanelCondition: 'NO_DEFECTS',
+        hasOriginalBox: true,
+        hasOriginalCharger: true,
+        deviceAge: 'BELOW_3_MONTHS',
+      });
+      expect(noBillRes.status).toBe(200);
+      expect(withBillRes.status).toBe(200);
+      expect(noBillRes.body.data.finalPrice).toBeLessThan(withBillRes.body.data.finalPrice);
+
+      const damagedLegacy = await request(app).post('/api/v1/catalogue/estimate').send({
+        modelId: sampleModelId,
+        variantId: sampleVariantId,
+        declaredCondition: {
+          basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: false },
+          displayCondition: 'BROKEN_OR_DEAD_PIXELS',
+          bodyCondition: 'FLAWLESS',
+          batteryHealth: 'ABOVE_85',
+          functionalFaults: {},
+        },
+      });
+      const flawlessLegacy = await request(app).post('/api/v1/catalogue/estimate').send({
+        modelId: sampleModelId,
+        variantId: sampleVariantId,
+        declaredCondition: {
+          basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: false },
+          displayCondition: 'FLAWLESS',
+          bodyCondition: 'FLAWLESS',
+          batteryHealth: 'ABOVE_85',
+          functionalFaults: {},
+        },
+      });
+      expect(damagedLegacy.status).toBe(200);
+      expect(damagedLegacy.body.data.finalPrice).toBeLessThan(flawlessLegacy.body.data.finalPrice);
+    });
+
+    test('Public Buy order with productId enforces server catalogue price and CONFIRMED status', async () => {
+      const { RefurbishedProductModel, DeviceGrade } = await import('../../infrastructure/database/models/RefurbishedProduct.js');
+      const prod = await RefurbishedProductModel.create({
+        name: 'Verified Pixel 8',
+        brand: 'Google',
+        storage: '128GB',
+        color: 'Obsidian',
+        grade: DeviceGrade.PRISTINE,
+        batteryHealth: 99,
+        originalPrice: 75000,
+        salePrice: 42000,
+        imageUrl: '/uploads/devices/pixel-8.png',
+        inStock: true,
+      });
+
+      const orderRes = await request(app).post('/api/v1/catalogue/orders').send({
+        customerName: 'Buyer One',
+        customerPhone: '9845011122',
+        customerEmail: 'buyer1@revoo.test',
+        shippingAddress: 'Anna Nagar, Chennai - 600040',
+        productId: String(prod._id),
+        quantity: 2,
+        unitPrice: 1,
+        totalAmount: 1,
+        status: 'PAID',
+      });
+
+      expect(orderRes.status).toBe(201);
+      expect(orderRes.body.data.unitPrice).toBe(42000);
+      expect(orderRes.body.data.totalAmount).toBe(84000);
+      expect(orderRes.body.data.status).toBe('CONFIRMED');
+    });
+  });
 });
 

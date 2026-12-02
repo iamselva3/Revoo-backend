@@ -43,7 +43,13 @@ const maskAccount = (v) => (v ? `•••• ${String(v).slice(-4)}` : undefine
 const displayNumber = (n) => (n ? String(n).replace(/^REV-/i, 'GENIE-') : n);
 /** "GENIE-2026-1011", "genie 2026 1011", a QR link ".../partner?r=GENIE-2026-1011" or the Mongo id. */
 const findRequest = async (ref) => {
-    const raw = decodeURIComponent(String(ref || '')).trim();
+    let raw;
+    try {
+        raw = decodeURIComponent(String(ref || '')).trim();
+    }
+    catch {
+        return null;
+    }
     if (mongoose_1.default.Types.ObjectId.isValid(raw) && /^[a-f0-9]{24}$/i.test(raw))
         return BuybackRequest_js_1.BuybackRequestModel.findById(raw);
     const match = /(?:GENIE|REV)[\s-]*(\d{4})[\s-]*(\d{3,6})/i.exec(raw) || /^(\d{4})[\s-]*(\d{3,6})$/.exec(raw);
@@ -136,11 +142,13 @@ class PartnerController {
             }
             const ok = await tokenService_js_1.TokenService.comparePassword(pin, employee.partnerPinHash);
             if (!ok) {
-                const attempts = (employee.partnerFailedAttempts || 0) + 1;
+                // Atomic increment so concurrent wrong-PIN bursts cannot lose attempt counts
+                const bumped = await Employee_js_1.EmployeeModel.findOneAndUpdate({ _id: employee._id }, { $inc: { partnerFailedAttempts: 1 } }, { new: true }).select('+partnerFailedAttempts');
+                const attempts = bumped?.partnerFailedAttempts ?? 1;
                 const lock = attempts >= MAX_WRONG_PINS;
-                await Employee_js_1.EmployeeModel.updateOne({ _id: employee._id }, lock
-                    ? { $set: { partnerFailedAttempts: 0, partnerLockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } }
-                    : { $set: { partnerFailedAttempts: attempts } });
+                if (lock) {
+                    await Employee_js_1.EmployeeModel.updateOne({ _id: employee._id, partnerFailedAttempts: { $gte: MAX_WRONG_PINS } }, { $set: { partnerFailedAttempts: 0, partnerLockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } });
+                }
                 return next(new types_js_1.AppError(lock
                     ? `Too many wrong PINs. Try again in ${LOCK_MINUTES} minutes, or ask the Genie team to reset your PIN.`
                     : `Wrong phone number or PIN. ${MAX_WRONG_PINS - attempts} tr${MAX_WRONG_PINS - attempts === 1 ? 'y' : 'ies'} left.`, lock ? 429 : 401));
@@ -181,7 +189,9 @@ class PartnerController {
             if (!request)
                 return next(new types_js_1.AppError('No booking found with this number. Check the number and try again.', 404));
             const view = await requestView(request);
-            const pricing = await DoorstepPricing_js_1.DoorstepPricing.quote(request, { condition: view.customerCondition });
+            const declaredRaw = request.declaredCondition;
+            const declaredCondition = declaredRaw?.toObject ? declaredRaw.toObject() : declaredRaw || {};
+            const pricing = await DoorstepPricing_js_1.DoorstepPricing.quote(request, { condition: declaredCondition });
             res.status(200).json({ success: true, data: { ...view, pricing, notBuyableReasons: NOT_BUYABLE_REASONS } });
         }
         catch (err) {

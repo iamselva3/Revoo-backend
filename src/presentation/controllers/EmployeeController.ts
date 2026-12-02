@@ -1,5 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
+import { createWithUniqueSequence } from '../../infrastructure/database/sequence.js';
+import { AppError } from '../../shared/types.js';
+import { escapeRegex } from '../../shared/regex.js';
+
+const UPDATABLE_EMPLOYEE_FIELDS = new Set([
+  'fullName', 'phone', 'email', 'state', 'district', 'assignedPincodes',
+  'role', 'groupName', 'status', 'vehicleType',
+]);
 
 export class EmployeeController {
   /**
@@ -16,7 +24,7 @@ export class EmployeeController {
       const filter: any = {};
 
       if (district && district !== 'ALL') {
-        filter.district = { $regex: `^${district}$`, $options: 'i' };
+        filter.district = { $regex: `^${escapeRegex(district)}$`, $options: 'i' };
       }
       if (status && status !== 'ALL') {
         filter.status = status;
@@ -164,30 +172,44 @@ export class EmployeeController {
         vehicleType = 'BIKE',
       } = req.body;
 
-      if (!fullName || !phone || !district) {
+      if (
+        typeof fullName !== 'string' || !fullName.trim() ||
+        typeof phone !== 'string' || !phone.trim() ||
+        typeof district !== 'string' || !district.trim()
+      ) {
         return res.status(400).json({ success: false, message: 'Name, phone, and district are required' });
       }
+      if (email !== undefined && typeof email !== 'string') {
+        return res.status(400).json({ success: false, message: 'Email must be a string' });
+      }
 
-      // Generate next employee code
-      const total = await EmployeeModel.countDocuments();
-      const employeeCode = `REV-TN-${String(total + 1).padStart(3, '0')}`;
-
-      const newEmp = await EmployeeModel.create({
-        fullName,
-        employeeCode,
-        phone,
-        email: email || `${fullName.toLowerCase().replace(/\s+/g, '.')}@revoo.com`,
-        state,
-        district,
-        assignedPincodes: Array.isArray(assignedPincodes)
-          ? assignedPincodes
-          : String(assignedPincodes).split(',').map((p) => p.trim()).filter(Boolean),
-        role,
-        groupName: groupName || `${district} Regional Squad`,
-        status,
-        vehicleType,
-        completedPickups: 0,
-        rating: 5.0,
+      const cleanName = fullName.trim();
+      const { doc: newEmp } = await createWithUniqueSequence<any>({
+        model: EmployeeModel,
+        field: 'employeeCode',
+        counterKey: 'employee-code',
+        formatNumber: (seq) => `REV-TN-${String(seq).padStart(3, '0')}`,
+        extractPattern: /^REV-TN-(\d+)$/i,
+        defaultFloor: 0,
+        buildDoc: (generatedCode) => ({
+          fullName: cleanName,
+          employeeCode: generatedCode,
+          phone: phone.trim(),
+          email: (email && email.trim()) || `${cleanName.toLowerCase().replace(/\s+/g, '.')}@revoo.com`,
+          state,
+          district: district.trim(),
+          assignedPincodes: Array.isArray(assignedPincodes)
+            ? assignedPincodes
+            : assignedPincodes
+              ? String(assignedPincodes).split(',').map((p) => p.trim()).filter(Boolean)
+              : [],
+          role,
+          groupName: groupName || `${district.trim()} Regional Squad`,
+          status,
+          vehicleType,
+          completedPickups: 0,
+          rating: 5.0,
+        }),
       });
 
       return res.status(201).json({ success: true, message: 'Pickup partner created successfully', data: newEmp });
@@ -204,13 +226,23 @@ export class EmployeeController {
   static async updateEmployee(req: Request, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
-      const updates = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const updates: Record<string, any> = {};
+      for (const [key, value] of Object.entries(body)) {
+        if (UPDATABLE_EMPLOYEE_FIELDS.has(key)) {
+          updates[key] = value;
+        }
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return next(new AppError('No valid employee fields provided to update.', 400));
+      }
 
       if (updates.assignedPincodes && typeof updates.assignedPincodes === 'string') {
         updates.assignedPincodes = updates.assignedPincodes.split(',').map((p: string) => p.trim()).filter(Boolean);
       }
 
-      const updated = await EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true });
+      const updated = await EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true });
       if (!updated) {
         return res.status(404).json({ success: false, message: 'Employee not found' });
       }

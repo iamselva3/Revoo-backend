@@ -39,6 +39,21 @@ export const errorHandler = (
     errors = err.errors;
   }
 
+  // Handle Multer upload errors (e.g., file > 10MB, unexpected field)
+  if (err.name === 'MulterError') {
+    statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded file is too large. Maximum size is 10 MB.'
+        : err.message || 'Invalid file upload.';
+  }
+
+  // Handle malformed JSON request bodies
+  if (err instanceof SyntaxError && (err as any).type === 'entity.parse.failed') {
+    statusCode = 400;
+    message = 'Invalid JSON request body.';
+  }
+
   // Handle Pricing Engine validation errors
   if (err.message && (
     err.message.includes('Unknown condition key') ||

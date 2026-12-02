@@ -1,6 +1,8 @@
 import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import { UserModel } from '../database/models/User.js';
 import { TokenService } from './tokenService.js';
+import { config } from '../../config/index.js';
 import { UserStatus } from '../../shared/types.js';
 
 /**
@@ -25,6 +27,25 @@ export class CustomerSessionService {
       email: user.email,
       type: 'CUSTOMER' as const,
     };
+  }
+
+  /** The refresh token that replaces `previous` (identical every time for the same inputs). */
+  private static successorRefreshToken(
+    user: { _id: any; phone?: string; email?: string },
+    sid: string,
+    previous: string,
+    issuedAtSec: number
+  ): string {
+    const salt = crypto.createHmac('sha256', config.jwt.refreshSecret).update(previous).digest('hex');
+    return jwt.sign(
+      { ...CustomerSessionService.payloadFor(user), sid, tokenSalt: salt, iat: issuedAtSec },
+      config.jwt.refreshSecret,
+      { expiresIn: config.jwt.refreshExpiry as any }
+    );
+  }
+
+  private static accessTokenFor(user: { _id: any; phone?: string; email?: string }, sid: string): string {
+    return TokenService.generateCustomerTokenPair(CustomerSessionService.payloadFor(user), sid).accessToken;
   }
 
   /** Creates a new device session and returns its token pair. */
@@ -101,26 +122,37 @@ export class CustomerSessionService {
         session.rotatedAt &&
         now - new Date(session.rotatedAt).getTime() < CustomerSessionService.GRACE_MS;
 
+      if (isJustRotated) {
+        // Another request already rotated this token moments ago: hand out the same successor.
+        const issuedAtSec = Math.floor(new Date(session.rotatedAt!).getTime() / 1000);
+        const successor = CustomerSessionService.successorRefreshToken(user, decoded.sid, refreshToken, issuedAtSec);
+        if (TokenService.hashToken(successor) === session.hash) {
+          return { accessToken: CustomerSessionService.accessTokenFor(user, decoded.sid), refreshToken: successor };
+        }
+        // Account identity fields changed in between (e.g. phone/email synced): rotate normally.
+      }
+
       if (!isCurrent && !isJustRotated) {
         // An old refresh token came back: assume it leaked and end this session only.
         await UserModel.updateOne({ _id: user._id }, { $pull: { sessions: { sid: decoded.sid } } });
         return null;
       }
 
-      const pair = TokenService.generateCustomerTokenPair(CustomerSessionService.payloadFor(user), decoded.sid);
+      const issuedAtSec = Math.floor(now / 1000);
+      const successor = CustomerSessionService.successorRefreshToken(user, decoded.sid, refreshToken, issuedAtSec);
       const result = await UserModel.updateOne(
         { _id: user._id, sessions: { $elemMatch: { sid: decoded.sid, hash: session.hash } } },
         {
           $set: {
-            'sessions.$.prevHash': session.hash,
-            'sessions.$.hash': pair.refreshTokenHash,
-            'sessions.$.rotatedAt': new Date(now),
+            'sessions.$.prevHash': hash,
+            'sessions.$.hash': TokenService.hashToken(successor),
+            'sessions.$.rotatedAt': new Date(issuedAtSec * 1000),
             'sessions.$.lastUsedAt': new Date(now),
           },
         }
       );
       if (result.modifiedCount === 1) {
-        return { accessToken: pair.accessToken, refreshToken: pair.refreshToken };
+        return { accessToken: CustomerSessionService.accessTokenFor(user, decoded.sid), refreshToken: successor };
       }
       // Lost the race to a concurrent refresh: loop and evaluate against the fresh state.
     }

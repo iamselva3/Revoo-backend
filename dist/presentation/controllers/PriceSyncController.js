@@ -267,37 +267,44 @@ class PriceSyncController {
                 return next(new types_js_1.AppError(existing.status === 'UNDONE' ? 'This update was already undone.' : 'Only an applied update can be undone.', 409));
             }
             const writes = sync.applied?.models || [];
-            const [models, variants] = await Promise.all([
-                SmartphoneModel_js_1.SmartphoneModel.find({ _id: { $in: writes.map((w) => w.modelId) } }).select('basePrice').lean(),
-                StorageVariant_js_1.StorageVariantModel.find({ _id: { $in: writes.flatMap((w) => w.variants.map((v) => v.variantId)) } }).select('priceModifier').lean(),
-            ]);
-            const baseNow = new Map(models.map((m) => [String(m._id), Number(m.basePrice) || 0]));
-            const modifierNow = new Map(variants.map((v) => [String(v._id), Number(v.priceModifier) || 0]));
-            const skipped = [];
-            const modelOps = [];
-            const variantOps = [];
             let restored = 0;
-            for (const w of writes) {
-                const untouched = baseNow.get(String(w.modelId)) === w.basePriceAfter && w.variants.every((v) => modifierNow.get(String(v.variantId)) === v.modifierAfter);
-                if (!untouched) {
-                    skipped.push({ modelName: w.modelName, reason: baseNow.has(String(w.modelId)) ? 'Prices were changed after this update' : 'Phone no longer in the catalogue' });
-                    continue;
+            let skipped = [];
+            try {
+                const [models, variants] = await Promise.all([
+                    SmartphoneModel_js_1.SmartphoneModel.find({ _id: { $in: writes.map((w) => w.modelId) } }).select('basePrice').lean(),
+                    StorageVariant_js_1.StorageVariantModel.find({ _id: { $in: writes.flatMap((w) => w.variants.map((v) => v.variantId)) } }).select('priceModifier').lean(),
+                ]);
+                const baseNow = new Map(models.map((m) => [String(m._id), Number(m.basePrice) || 0]));
+                const modifierNow = new Map(variants.map((v) => [String(v._id), Number(v.priceModifier) || 0]));
+                const modelOps = [];
+                const variantOps = [];
+                for (const w of writes) {
+                    const untouched = baseNow.get(String(w.modelId)) === w.basePriceAfter && w.variants.every((v) => modifierNow.get(String(v.variantId)) === v.modifierAfter);
+                    if (!untouched) {
+                        skipped.push({ modelName: w.modelName, reason: baseNow.has(String(w.modelId)) ? 'Prices were changed after this update' : 'Phone no longer in the catalogue' });
+                        continue;
+                    }
+                    modelOps.push({ updateOne: { filter: { _id: w.modelId }, update: { $set: { basePrice: w.basePriceBefore } } } });
+                    for (const v of w.variants) {
+                        if (v.modifierBefore !== v.modifierAfter)
+                            variantOps.push({ updateOne: { filter: { _id: v.variantId }, update: { $set: { priceModifier: v.modifierBefore } } } });
+                        if (v.priceBefore !== v.priceAfter)
+                            restored++;
+                    }
                 }
-                modelOps.push({ updateOne: { filter: { _id: w.modelId }, update: { $set: { basePrice: w.basePriceBefore } } } });
-                for (const v of w.variants) {
-                    if (v.modifierBefore !== v.modifierAfter)
-                        variantOps.push({ updateOne: { filter: { _id: v.variantId }, update: { $set: { priceModifier: v.modifierBefore } } } });
-                    if (v.priceBefore !== v.priceAfter)
-                        restored++;
-                }
+                if (modelOps.length > 0)
+                    await SmartphoneModel_js_1.SmartphoneModel.bulkWrite(modelOps);
+                if (variantOps.length > 0)
+                    await StorageVariant_js_1.StorageVariantModel.bulkWrite(variantOps);
+                sync.status = 'UNDONE';
+                sync.undone = { at: new Date(), by: actor(req), restored, skipped };
+                await sync.save();
             }
-            if (modelOps.length > 0)
-                await SmartphoneModel_js_1.SmartphoneModel.bulkWrite(modelOps);
-            if (variantOps.length > 0)
-                await StorageVariant_js_1.StorageVariantModel.bulkWrite(variantOps);
-            sync.status = 'UNDONE';
-            sync.undone = { at: new Date(), by: actor(req), restored, skipped };
-            await sync.save();
+            catch (undoErr) {
+                // Restore previous status so the sync does not stay permanently stuck in UNDOING
+                await PriceSync_js_1.PriceSyncModel.updateOne({ _id: sync._id, status: 'UNDOING' }, { $set: { status: 'APPLIED' } }).catch(() => { });
+                throw undoErr;
+            }
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
                 actorType: 'ADMIN',

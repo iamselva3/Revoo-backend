@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { CatalogueController } from '../controllers/CatalogueController.js';
-import { authenticateAdmin } from '../middlewares/auth.middleware.js';
+import { authenticateAdmin, requireAdminRoles } from '../middlewares/auth.middleware.js';
+import { AdminRole } from '../../shared/types.js';
 import { MediaController } from '../controllers/MediaController.js';
 import { upload, persistBodyImages } from '../../infrastructure/storage/StorageService.js';
 
@@ -25,9 +26,10 @@ router.post('/admin/media', authenticateAdmin, upload.single('image'), MediaCont
 router.get('/admin/media/source', authenticateAdmin, MediaController.fetchAdminImage);
 router.post('/admin/popup', authenticateAdmin, persistBodyImages('popups'), CatalogueController.adminSavePopup);
 router.get('/admin/banners', authenticateAdmin, CatalogueController.adminListBanners);
-router.post('/admin/banners', authenticateAdmin, persistBodyImages('banners'), CatalogueController.adminCreateBanner);
-router.put('/admin/banners/:id', authenticateAdmin, persistBodyImages('banners'), CatalogueController.adminUpdateBanner);
-router.delete('/admin/banners/:id', authenticateAdmin, CatalogueController.adminDeleteBanner);
+router.put('/admin/banners/settings', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), CatalogueController.adminUpdateBannerSettings);
+router.post('/admin/banners', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), persistBodyImages('banners'), CatalogueController.adminCreateBanner);
+router.put('/admin/banners/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), persistBodyImages('banners'), CatalogueController.adminUpdateBanner);
+router.delete('/admin/banners/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), CatalogueController.adminDeleteBanner);
 
 router.get('/admin/brands', authenticateAdmin, CatalogueController.adminListBrands);
 router.post('/admin/brands', authenticateAdmin, persistBodyImages('brands'), CatalogueController.adminCreateBrand);
@@ -40,8 +42,8 @@ router.put('/admin/categories/:id', authenticateAdmin, persistBodyImages('catego
 router.get('/admin/models', authenticateAdmin, CatalogueController.adminListModels);
 router.post('/admin/models', authenticateAdmin, persistBodyImages('devices'), CatalogueController.adminCreateModel);
 router.put('/admin/models/:id', authenticateAdmin, persistBodyImages('devices'), CatalogueController.adminUpdateModel);
-router.delete('/admin/models/:id', authenticateAdmin, CatalogueController.adminDeleteModel);
-router.delete('/admin/models/:id/archive', authenticateAdmin, CatalogueController.adminArchiveModel);
+router.delete('/admin/models/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), CatalogueController.adminDeleteModel);
+router.delete('/admin/models/:id/archive', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), CatalogueController.adminArchiveModel);
 
 router.post('/admin/models/:id/variants', authenticateAdmin, CatalogueController.adminCreateVariant);
 

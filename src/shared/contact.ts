@@ -10,3 +10,11 @@ export const normalizeIndianMobile = (raw: unknown): string | null => {
   if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
   return /^[6-9]\d{9}$/.test(digits) ? digits : null;
 };
+
+/** Stored phone formats that match a canonical 10-digit Indian mobile number across legacy rows. */
+export const phoneLookupCandidates = (mobile: string): string[] => [
+  mobile,
+  `+91${mobile}`,
+  `91${mobile}`,
+  `0${mobile}`,
+];
