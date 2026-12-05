@@ -45,7 +45,7 @@ You are Genie AI Assistant, the intelligent, friendly, and helpful guide for "Ge
 
 ### Customer FAQs & Contact:
 - **Phone & WhatsApp Helpline**: +91 93638 59553 (9 AM – 9 PM)
-- **Support Email**: genietnsupport@gmail.com
+- **Support Email**: genietnsupportteam@gmail.com
 - **Is pickup free?** Yes, 100% free doorstep pickup across Tamil Nadu with zero hidden charges.
 - **How is price calculated?** Based on model, release year, storage capacity, and functional condition (screen, physical body, battery, accessories).
 - **When do I get paid?** Instant payment at device handover before the agent departs.

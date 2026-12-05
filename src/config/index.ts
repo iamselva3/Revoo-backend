@@ -42,12 +42,12 @@ export const config = {
       : parseInt(process.env.SMTP_PORT || '587', 10) === 465,
     smtpUser: process.env.SMTP_USER || '',
     smtpPass: process.env.SMTP_PASS || '',
-    from: process.env.EMAIL_FROM || process.env.SMTP_USER || 'genietnsupport@gmail.com',
+    from: process.env.EMAIL_FROM || process.env.SMTP_USER || 'genietnsupportteam@gmail.com',
     fromName: process.env.EMAIL_FROM_NAME || 'Genie',
   },
   adminAlerts: {
     // Who gets an email for every new pickup request, Buy order and enquiry (comma-separated)
-    emails: (process.env.ADMIN_NOTIFY_EMAILS || 'genietnsupport@gmail.com')
+    emails: (process.env.ADMIN_NOTIFY_EMAILS || 'genietnsupportteam@gmail.com')
       .split(',')
       .map((e) => e.trim())
       .filter(Boolean),

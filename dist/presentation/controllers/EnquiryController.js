@@ -49,6 +49,7 @@ class EnquiryController {
                 metadata: { ticketNumber, enquiryId: enquiry._id },
             });
             void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newEnquiryAlert)(enquiry.toObject()));
+            void NotificationService_js_1.NotificationService.emailCustomer(cleanEmail, (0, adminAlerts_js_1.customerEnquiryConfirmationEmail)(enquiry.toObject()));
             res.status(201).json({
                 success: true,
                 message: 'Your enquiry has been received. Our team will contact you shortly.',

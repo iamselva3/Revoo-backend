@@ -15,7 +15,12 @@ import { DevicePriceResolver } from '../../infrastructure/pricing/DevicePriceRes
 import { normalizeIndianMobile, phoneLookupCandidates } from '../../shared/contact.js';
 import { escapeRegex } from '../../shared/regex.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
-import { newPickupRequestAlert } from '../../infrastructure/notifications/adminAlerts.js';
+import {
+  customerPickupConfirmationEmail,
+  customerPayoutInvoiceEmail,
+  newPickupRequestAlert,
+  payoutCompletedAdminAlert,
+} from '../../infrastructure/notifications/adminAlerts.js';
 import { AppError, RequestStatus, FinalOfferStatus, PaymentMethod, PaymentStatus, ReturnStatus } from '../../shared/types.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
@@ -279,6 +284,17 @@ export class BuybackRequestController {
         if (normalized !== customerPhone) alternatePhone = normalized;
       }
 
+      const rawEmailInput = rawBody.pickupAddress?.email ?? rawBody.customer?.email ?? rawBody.email;
+      const trimmedInputEmail = typeof rawEmailInput === 'string' ? rawEmailInput.trim().toLowerCase() : '';
+      let customerEmail: string | undefined =
+        trimmedInputEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedInputEmail)
+          ? trimmedInputEmail
+          : req.user?.email;
+      if (!customerEmail && userId) {
+        const owner = await UserModel.findById(userId).select('email').lean();
+        if (owner?.email) customerEmail = owner.email;
+      }
+
       // If user profile is missing a phone number, update UserModel atomically only if unclaimed
       if (userId && customerPhone && customerPhone !== 'N/A') {
         const canonicalPhone = normalizeIndianMobile(customerPhone);
@@ -319,7 +335,7 @@ export class BuybackRequestController {
             fullName: customerFullName,
             phone: customerPhone,
             alternatePhone,
-            email: req.user?.email,
+            email: customerEmail,
           },
           deviceDetails: {
             brandId: (model.brandId as any)._id,
@@ -365,8 +381,12 @@ export class BuybackRequestController {
         body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
         metadata: { requestId: buybackRequest._id, requestNumber },
       });
-      // Email the team (not awaited: the customer's booking never waits on the mail server)
-      void NotificationService.emailAdmins(newPickupRequestAlert(buybackRequest.toObject()));
+      // Email the team and customer (not awaited: the customer's booking never waits on the mail server)
+      const savedObj = buybackRequest.toObject();
+      void NotificationService.emailAdmins(newPickupRequestAlert(savedObj));
+      if (savedObj.customerDetails?.email) {
+        void NotificationService.emailCustomer(savedObj.customerDetails.email, customerPickupConfirmationEmail(savedObj));
+      }
 
       res.status(201).json({
         success: true,
@@ -959,7 +979,7 @@ export class BuybackRequestController {
       });
       await claimedRequest.save();
 
-      // Notify customer
+      // Notify customer (in-app + payout invoice email) and archive invoice to team
       await NotificationService.notify({
         recipientType: 'USER',
         recipientId: claimedRequest.userId.toString(),
@@ -969,6 +989,21 @@ export class BuybackRequestController {
         body: `Payment of ₹${payAmount} has been successfully dispatched for ${claimedRequest.deviceDetails.modelName}. Ref: ${paymentReference.trim()}.`,
         metadata: { requestId: claimedRequest._id, paymentReference: paymentReference.trim(), amount: payAmount },
       });
+
+      const paidObj = payment.toObject();
+      const paidReqObj = claimedRequest.toObject();
+      let paidCustomerEmail = paidReqObj.customerDetails?.email;
+      if (!paidCustomerEmail && paidReqObj.userId) {
+        const owner = await UserModel.findById(paidReqObj.userId).select('email').lean();
+        paidCustomerEmail = owner?.email;
+      }
+      const enrichedPaidReq = paidCustomerEmail && !paidReqObj.customerDetails?.email
+        ? { ...paidReqObj, customerDetails: { ...(paidReqObj.customerDetails || {}), email: paidCustomerEmail } }
+        : paidReqObj;
+      void NotificationService.emailAdmins(payoutCompletedAdminAlert(paidObj, enrichedPaidReq));
+      if (paidCustomerEmail) {
+        void NotificationService.emailCustomer(paidCustomerEmail, customerPayoutInvoiceEmail(paidObj, enrichedPaidReq));
+      }
 
       await logAuditEvent({
         req,

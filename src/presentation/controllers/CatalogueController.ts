@@ -16,7 +16,7 @@ import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
 import { DevicePriceResolver } from '../../infrastructure/pricing/DevicePriceResolver.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
-import { newBuyOrderAlert } from '../../infrastructure/notifications/adminAlerts.js';
+import { customerOrderInvoiceEmail, newBuyOrderAlert } from '../../infrastructure/notifications/adminAlerts.js';
 import { allocateNextSequence, createWithUniqueSequence, findMaxSequenceSuffix } from '../../infrastructure/database/sequence.js';
 
 const BANNER_FIELDS = [
@@ -1588,8 +1588,10 @@ export class CatalogueController {
         }),
       });
 
-      // Email the team about the new Buy order (not awaited)
-      void NotificationService.emailAdmins(newBuyOrderAlert(invoice.toObject()));
+      // Email both the team and the buyer about the new Buy order & invoice (not awaited)
+      const invoiceObj = invoice.toObject();
+      void NotificationService.emailAdmins(newBuyOrderAlert(invoiceObj));
+      void NotificationService.emailCustomer(invoiceObj.customerEmail, customerOrderInvoiceEmail(invoiceObj));
       res.status(201).json({
         success: true,
         message: 'Order placed & invoice generated successfully.',

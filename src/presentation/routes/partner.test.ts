@@ -10,6 +10,7 @@ import { PricingRuleModel } from '../../infrastructure/database/models/PricingRu
 import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
 import { BuybackRequestModel } from '../../infrastructure/database/models/BuybackRequest.js';
 import { DoorstepCheckModel } from '../../infrastructure/database/models/DoorstepCheck.js';
+import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { TokenService } from '../../infrastructure/security/tokenService.js';
 import { AdminRole, RequestStatus } from '../../shared/types.js';
 
@@ -322,8 +323,15 @@ describe('Pickup partner app', () => {
 
   describe('Admin', () => {
     test('sees every price reduced at the door, with the total', async () => {
-      // A second check that kept the price
+      // A second check that kept the price still invoices both the team and the seller
+      const teamSpy = jest.spyOn(NotificationService, 'emailAdmins').mockResolvedValue(true);
+      const sellerSpy = jest.spyOn(NotificationService, 'emailCustomer').mockResolvedValue(true);
       await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({ condition: customerAnswers, outcome: 'AGREED' });
+      expect(teamSpy).toHaveBeenCalledTimes(1);
+      expect(teamSpy.mock.calls[0][0].subject).toContain('Finalized invoice');
+      expect(sellerSpy).toHaveBeenCalledWith('selva@genie.test', expect.objectContaining({ subject: expect.stringContaining('Your Genie invoice') }));
+      teamSpy.mockRestore();
+      sellerSpy.mockRestore();
 
       const reduced = await asAdmin(request(app).get('/api/v1/partner/admin/checks?change=reduced'));
       expect(reduced.status).toBe(200);

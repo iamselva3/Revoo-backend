@@ -4,7 +4,7 @@ import { createWithUniqueSequence } from '../../infrastructure/database/sequence
 import { AppError, EnquiryStatus } from '../../shared/types.js';
 import { AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
-import { newEnquiryAlert } from '../../infrastructure/notifications/adminAlerts.js';
+import { customerEnquiryConfirmationEmail, newEnquiryAlert } from '../../infrastructure/notifications/adminAlerts.js';
 
 export class EnquiryController {
   public static async submitEnquiry(req: Request, res: Response, next: NextFunction) {
@@ -53,6 +53,7 @@ export class EnquiryController {
         metadata: { ticketNumber, enquiryId: enquiry._id },
       });
       void NotificationService.emailAdmins(newEnquiryAlert(enquiry.toObject()));
+      void NotificationService.emailCustomer(cleanEmail, customerEnquiryConfirmationEmail(enquiry.toObject()));
 
       res.status(201).json({
         success: true,

@@ -32,15 +32,19 @@ export interface AdminAlertField {
   href?: string;
 }
 
-/** An email to the Genie team about something a customer just sent us. */
+/** An email sent by Genie (to the team or a customer). */
 export interface AdminAlert {
   subject: string;
   intro: string;
   fields: AdminAlertField[];
-  /** Customer's email: hitting Reply in the inbox answers them */
+  /** Customer's or team's email: hitting Reply in the inbox answers them */
   replyTo?: string;
   link?: { label: string; url: string };
+  greeting?: string;
+  footer?: string;
 }
+
+const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const presentFields = (fields: AdminAlertField[]) =>
   fields.filter((f) => f.value !== undefined && f.value !== null && String(f.value).trim() !== '');
@@ -62,6 +66,8 @@ export const adminAlertHtml = (alert: AdminAlert): string => {
   const button = alert.link
     ? `<tr><td style="padding:4px 0 0;"><a href="${escapeHtml(alert.link.url)}" style="display:inline-block;background:#f59e0b;color:#1f1147;font-weight:700;font-size:14px;text-decoration:none;padding:11px 20px;border-radius:12px;">${escapeHtml(alert.link.label)}</a></td></tr>`
     : '';
+  const greeting = escapeHtml(alert.greeting?.trim() || 'Hello,');
+  const footer = escapeHtml(alert.footer?.trim() || 'Sent by Genie');
 
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#f6f7f9;">
@@ -69,14 +75,14 @@ export const adminAlertHtml = (alert: AdminAlert): string => {
     <tr><td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;border:1px solid #e5e7eb;font-family:'Segoe UI',Arial,sans-serif;">
         <tr><td style="padding:26px 28px 6px;">
-          <p style="margin:0 0 10px;font-size:15px;color:#1f2937;">Hello,</p>
+          <p style="margin:0 0 10px;font-size:15px;color:#1f2937;">${greeting}</p>
           <p style="margin:0 0 22px;font-size:15px;line-height:1.5;color:#1f2937;">${escapeHtml(alert.intro)}</p>
         </td></tr>
         <tr><td style="padding:0 28px 22px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}${button}</table>
         </td></tr>
       </table>
-      <p style="margin:14px 0 0;font-size:12px;color:#9ca3af;font-family:'Segoe UI',Arial,sans-serif;">Sent by Genie</p>
+      <p style="margin:14px 0 0;font-size:12px;color:#9ca3af;font-family:'Segoe UI',Arial,sans-serif;">${footer}</p>
     </td></tr>
   </table>
 </body></html>`;
@@ -84,7 +90,7 @@ export const adminAlertHtml = (alert: AdminAlert): string => {
 
 export const adminAlertText = (alert: AdminAlert): string =>
   [
-    'Hello,',
+    alert.greeting?.trim() || 'Hello,',
     '',
     alert.intro,
     '',
@@ -231,33 +237,48 @@ export class NotificationService {
     return { success: true, delivered: false, message: 'Email OTP sent (Development sandbox)' };
   }
 
-  /**
-   * Emails the Genie team (ADMIN_NOTIFY_EMAILS, default genietnsupport@gmail.com) about a new
-   * customer submission. Never throws and never slows the customer down: callers don't await it.
-   * Skipped in tests, so the test suite never mails the real inbox.
-   */
-  public static async emailAdmins(alert: AdminAlert): Promise<boolean> {
+  private static async sendTemplatedEmail(to: string, mail: AdminAlert, label: string): Promise<boolean> {
     if (process.env.NODE_ENV === 'test') return false;
-    const to = config.adminAlerts.emails;
-    if (!to.length) return false;
     if (!NotificationService.isEmailConfigured()) {
-      console.warn(`[NotificationService] Admin email "${alert.subject}" not sent: SMTP is not configured.`);
+      console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: SMTP is not configured.`);
       return false;
     }
     try {
       await NotificationService.getMailTransporter().sendMail({
         from: NotificationService.fromAddress(),
-        to: to.join(', '),
-        replyTo: alert.replyTo || undefined,
-        subject: alert.subject,
-        text: adminAlertText(alert),
-        html: adminAlertHtml(alert),
+        to,
+        replyTo: mail.replyTo || undefined,
+        subject: mail.subject,
+        text: adminAlertText(mail),
+        html: adminAlertHtml(mail),
       });
       return true;
     } catch (err: any) {
-      console.error('[NotificationService] Admin email failed:', err?.message || err);
+      console.error(`[NotificationService] ${label} email failed:`, err?.message || err);
       return false;
     }
+  }
+
+  /**
+   * Emails the Genie team (ADMIN_NOTIFY_EMAILS, default genietnsupportteam@gmail.com) about a new
+   * customer submission or partner finalization. Never throws and never slows the caller down.
+   * Skipped in tests, so the test suite never mails the real inbox.
+   */
+  public static async emailAdmins(alert: AdminAlert): Promise<boolean> {
+    const to = config.adminAlerts.emails;
+    if (!to.length) return false;
+    return NotificationService.sendTemplatedEmail(to.join(', '), alert, 'Admin');
+  }
+
+  /**
+   * Emails a customer confirmation or finalized invoice receipt. Never throws; skips invalid/missing
+   * addresses and never runs during automated tests.
+   */
+  public static async emailCustomer(to: string | null | undefined, mail: AdminAlert): Promise<boolean> {
+    if (typeof to !== 'string') return false;
+    const clean = to.trim();
+    if (!EMAIL_FORMAT.test(clean)) return false;
+    return NotificationService.sendTemplatedEmail(clean, mail, 'Customer');
   }
 
   public static async notify(options: SendNotificationOptions): Promise<void> {

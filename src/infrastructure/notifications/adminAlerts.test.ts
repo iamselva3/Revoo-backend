@@ -3,7 +3,17 @@
  * that sending goes to genietnsupport@gmail.com, never throws, and never runs in tests by accident.
  */
 import { NotificationService, adminAlertHtml, adminAlertText } from './NotificationService.js';
-import { doorstepCheckAlert, newBuyOrderAlert, newEnquiryAlert, newPickupRequestAlert } from './adminAlerts.js';
+import {
+  customerDoorstepInvoiceEmail,
+  customerEnquiryConfirmationEmail,
+  customerOrderInvoiceEmail,
+  customerPickupConfirmationEmail,
+  doorstepCheckAlert,
+  doorstepFinalizedInvoiceAdminAlert,
+  newBuyOrderAlert,
+  newEnquiryAlert,
+  newPickupRequestAlert,
+} from './adminAlerts.js';
 
 const booking = {
   _id: '6650c0ffee0000000000abcd',
@@ -102,15 +112,31 @@ describe('admin alert emails', () => {
       expect(sendMail).not.toHaveBeenCalled();
     });
 
-    it('sends to genietnsupport@gmail.com with Reply going to the customer', async () => {
+    it('sends to genietnsupportteam@gmail.com with Reply going to the customer', async () => {
       process.env.NODE_ENV = 'production';
       expect(await NotificationService.emailAdmins(newPickupRequestAlert(booking))).toBe(true);
       const mail = sendMail.mock.calls[0][0];
-      expect(mail.to).toBe('genietnsupport@gmail.com');
+      expect(mail.to).toBe('genietnsupportteam@gmail.com');
       expect(mail.replyTo).toBe('selva@example.com');
       expect(mail.subject).toContain('GENIE-2026-1042');
       expect(mail.html).toContain('Open request in admin');
       expect(mail.text).toContain('Phone: +91 98450 12345');
+    });
+
+    it('emailCustomer sends confirmation/invoice to customer email and skips invalid addresses', async () => {
+      process.env.NODE_ENV = 'production';
+      expect(await NotificationService.emailCustomer('', customerPickupConfirmationEmail(booking))).toBe(false);
+      expect(await NotificationService.emailCustomer('not-an-email', customerPickupConfirmationEmail(booking))).toBe(false);
+      expect(sendMail).not.toHaveBeenCalled();
+
+      expect(
+        await NotificationService.emailCustomer('selva@example.com', customerPickupConfirmationEmail(booking))
+      ).toBe(true);
+      const mail = sendMail.mock.calls[0][0];
+      expect(mail.to).toBe('selva@example.com');
+      expect(mail.subject).toContain('GENIE-2026-1042');
+      expect(mail.html).toContain('Hi Selva Ganesh');
+      expect(mail.text).toContain('genietnsupportteam@gmail.com');
     });
 
     it('a mail-server failure is logged, never thrown', async () => {
@@ -161,6 +187,41 @@ describe('admin alert emails', () => {
       expect(alert.subject).toContain('price unchanged');
       expect(alert.intro).toContain('did not go ahead');
       expect(alert.fields).toEqual(expect.arrayContaining([{ label: 'Result', value: 'Device could not be bought: Customer not available' }]));
+    });
+
+    test('finalized partner sale generates invoice emails for both team and customer', () => {
+      const adminInvoice = doorstepFinalizedInvoiceAdminAlert(check, booking);
+      expect(adminInvoice.subject).toBe('Finalized invoice GENIE-INV-2026-1042 (GENIE-2026-1042): Apple iPhone 15 Pro · ₹10,700');
+      expect(adminInvoice.replyTo).toBe('selva@example.com');
+      expect(field(adminInvoice, 'Invoice number')?.value).toBe('GENIE-INV-2026-1042');
+      expect(field(adminInvoice, 'Finalized amount')?.value).toBe('₹10,700');
+
+      const buyerInvoice = customerDoorstepInvoiceEmail(check, booking);
+      expect(buyerInvoice.greeting).toBe('Hi Selva Ganesh,');
+      expect(buyerInvoice.subject).toBe('Your Genie invoice GENIE-INV-2026-1042 (GENIE-2026-1042): Apple iPhone 15 Pro · ₹10,700');
+      expect(field(buyerInvoice, 'Finalized payout amount')?.value).toBe('₹10,700');
+      expect(field(buyerInvoice, 'Need help? Support')?.value).toBe('genietnsupportteam@gmail.com');
+
+      const enquiryAck = customerEnquiryConfirmationEmail({
+        ticketNumber: 'TKT-2026-105',
+        name: 'Selva',
+        subject: 'Pickup time',
+        message: 'After 5 pm',
+      });
+      expect(enquiryAck.subject).toBe('We received your enquiry TKT-2026-105: Pickup time');
+
+      const buyInvoice = customerOrderInvoiceEmail({
+        orderNumber: 'GENIE-982142',
+        invoiceNumber: 'GENIE-INV-849201',
+        customerName: 'Priya',
+        productName: 'Galaxy S24 Ultra',
+        quantity: 1,
+        unitPrice: 84999,
+        totalAmount: 84999,
+        paymentMethod: 'Cash on Delivery (COD)',
+        shippingAddress: 'Anna Nagar, Chennai',
+      });
+      expect(buyInvoice.subject).toBe('Order invoice GENIE-INV-849201 (GENIE-982142): Galaxy S24 Ultra · ₹84,999');
     });
   });
 });

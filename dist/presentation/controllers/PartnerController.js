@@ -14,6 +14,7 @@ const DoorstepPricing_js_1 = require("../../infrastructure/pricing/DoorstepPrici
 const tokenService_js_1 = require("../../infrastructure/security/tokenService.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
 const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts.js");
+const User_js_1 = require("../../infrastructure/database/models/User.js");
 const contact_js_1 = require("../../shared/contact.js");
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
@@ -293,9 +294,26 @@ class PartnerController {
                     },
                 },
             });
-            // The team hears about every price change and every pickup that didn't happen
-            if (check.difference !== 0 || outcome !== 'AGREED') {
-                void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepCheckAlert)(check.toObject(), request.toObject()));
+            // When the partner finalizes a purchase, invoice both the Genie team and the customer (seller).
+            // Otherwise alert the team why the pickup did not go ahead.
+            const checkObj = check.toObject();
+            const reqObj = request.toObject();
+            if (outcome === 'AGREED') {
+                let customerEmail = reqObj.customerDetails?.email;
+                if (!customerEmail && reqObj.userId) {
+                    const owner = await User_js_1.UserModel.findById(reqObj.userId).select('email').lean();
+                    customerEmail = owner?.email;
+                }
+                const enrichedReq = customerEmail && !reqObj.customerDetails?.email
+                    ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
+                    : reqObj;
+                void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepFinalizedInvoiceAdminAlert)(checkObj, enrichedReq));
+                if (customerEmail) {
+                    void NotificationService_js_1.NotificationService.emailCustomer(customerEmail, (0, adminAlerts_js_1.customerDoorstepInvoiceEmail)(checkObj, enrichedReq));
+                }
+            }
+            else {
+                void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepCheckAlert)(checkObj, reqObj));
             }
             res.status(201).json({ success: true, message: 'Check saved.', data: check });
         }

@@ -251,6 +251,16 @@ class BuybackRequestController {
                 if (normalized !== customerPhone)
                     alternatePhone = normalized;
             }
+            const rawEmailInput = rawBody.pickupAddress?.email ?? rawBody.customer?.email ?? rawBody.email;
+            const trimmedInputEmail = typeof rawEmailInput === 'string' ? rawEmailInput.trim().toLowerCase() : '';
+            let customerEmail = trimmedInputEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedInputEmail)
+                ? trimmedInputEmail
+                : req.user?.email;
+            if (!customerEmail && userId) {
+                const owner = await User_js_1.UserModel.findById(userId).select('email').lean();
+                if (owner?.email)
+                    customerEmail = owner.email;
+            }
             // If user profile is missing a phone number, update UserModel atomically only if unclaimed
             if (userId && customerPhone && customerPhone !== 'N/A') {
                 const canonicalPhone = (0, contact_js_1.normalizeIndianMobile)(customerPhone);
@@ -287,7 +297,7 @@ class BuybackRequestController {
                         fullName: customerFullName,
                         phone: customerPhone,
                         alternatePhone,
-                        email: req.user?.email,
+                        email: customerEmail,
                     },
                     deviceDetails: {
                         brandId: model.brandId._id,
@@ -332,8 +342,12 @@ class BuybackRequestController {
                 body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
                 metadata: { requestId: buybackRequest._id, requestNumber },
             });
-            // Email the team (not awaited: the customer's booking never waits on the mail server)
-            void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newPickupRequestAlert)(buybackRequest.toObject()));
+            // Email the team and customer (not awaited: the customer's booking never waits on the mail server)
+            const savedObj = buybackRequest.toObject();
+            void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newPickupRequestAlert)(savedObj));
+            if (savedObj.customerDetails?.email) {
+                void NotificationService_js_1.NotificationService.emailCustomer(savedObj.customerDetails.email, (0, adminAlerts_js_1.customerPickupConfirmationEmail)(savedObj));
+            }
             res.status(201).json({
                 success: true,
                 message: 'Buyback request submitted successfully.',
@@ -842,7 +856,7 @@ class BuybackRequestController {
                 updatedBy: req.admin?.fullName || 'Finance',
             });
             await claimedRequest.save();
-            // Notify customer
+            // Notify customer (in-app + payout invoice email) and archive invoice to team
             await NotificationService_js_1.NotificationService.notify({
                 recipientType: 'USER',
                 recipientId: claimedRequest.userId.toString(),
@@ -852,6 +866,20 @@ class BuybackRequestController {
                 body: `Payment of ₹${payAmount} has been successfully dispatched for ${claimedRequest.deviceDetails.modelName}. Ref: ${paymentReference.trim()}.`,
                 metadata: { requestId: claimedRequest._id, paymentReference: paymentReference.trim(), amount: payAmount },
             });
+            const paidObj = payment.toObject();
+            const paidReqObj = claimedRequest.toObject();
+            let paidCustomerEmail = paidReqObj.customerDetails?.email;
+            if (!paidCustomerEmail && paidReqObj.userId) {
+                const owner = await User_js_1.UserModel.findById(paidReqObj.userId).select('email').lean();
+                paidCustomerEmail = owner?.email;
+            }
+            const enrichedPaidReq = paidCustomerEmail && !paidReqObj.customerDetails?.email
+                ? { ...paidReqObj, customerDetails: { ...(paidReqObj.customerDetails || {}), email: paidCustomerEmail } }
+                : paidReqObj;
+            void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.payoutCompletedAdminAlert)(paidObj, enrichedPaidReq));
+            if (paidCustomerEmail) {
+                void NotificationService_js_1.NotificationService.emailCustomer(paidCustomerEmail, (0, adminAlerts_js_1.customerPayoutInvoiceEmail)(paidObj, enrichedPaidReq));
+            }
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
                 actorType: 'ADMIN',

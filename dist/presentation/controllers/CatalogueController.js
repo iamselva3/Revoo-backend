@@ -1478,8 +1478,10 @@ class CatalogueController {
                     status: 'CONFIRMED',
                 }),
             });
-            // Email the team about the new Buy order (not awaited)
-            void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newBuyOrderAlert)(invoice.toObject()));
+            // Email both the team and the buyer about the new Buy order & invoice (not awaited)
+            const invoiceObj = invoice.toObject();
+            void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newBuyOrderAlert)(invoiceObj));
+            void NotificationService_js_1.NotificationService.emailCustomer(invoiceObj.customerEmail, (0, adminAlerts_js_1.customerOrderInvoiceEmail)(invoiceObj));
             res.status(201).json({
                 success: true,
                 message: 'Order placed & invoice generated successfully.',

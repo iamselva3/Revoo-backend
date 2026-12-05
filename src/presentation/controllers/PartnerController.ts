@@ -8,7 +8,12 @@ import { DoorstepCheckModel, DoorstepOutcome } from '../../infrastructure/databa
 import { DoorstepPricing } from '../../infrastructure/pricing/DoorstepPricing.js';
 import { TokenService, PARTNER_SESSION_HOURS } from '../../infrastructure/security/tokenService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
-import { doorstepCheckAlert } from '../../infrastructure/notifications/adminAlerts.js';
+import {
+  customerDoorstepInvoiceEmail,
+  doorstepCheckAlert,
+  doorstepFinalizedInvoiceAdminAlert,
+} from '../../infrastructure/notifications/adminAlerts.js';
+import { UserModel } from '../../infrastructure/database/models/User.js';
 import { normalizeIndianMobile } from '../../shared/contact.js';
 import { AppError, RequestStatus } from '../../shared/types.js';
 import { AuthenticatedAdminRequest, AuthenticatedPartnerRequest } from '../middlewares/auth.middleware.js';
@@ -315,9 +320,25 @@ export class PartnerController {
         }
       );
 
-      // The team hears about every price change and every pickup that didn't happen
-      if (check.difference !== 0 || outcome !== 'AGREED') {
-        void NotificationService.emailAdmins(doorstepCheckAlert(check.toObject(), request.toObject()));
+      // When the partner finalizes a purchase, invoice both the Genie team and the customer (seller).
+      // Otherwise alert the team why the pickup did not go ahead.
+      const checkObj = check.toObject();
+      const reqObj = request.toObject();
+      if (outcome === 'AGREED') {
+        let customerEmail = reqObj.customerDetails?.email;
+        if (!customerEmail && reqObj.userId) {
+          const owner = await UserModel.findById(reqObj.userId).select('email').lean();
+          customerEmail = owner?.email;
+        }
+        const enrichedReq = customerEmail && !reqObj.customerDetails?.email
+          ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
+          : reqObj;
+        void NotificationService.emailAdmins(doorstepFinalizedInvoiceAdminAlert(checkObj, enrichedReq));
+        if (customerEmail) {
+          void NotificationService.emailCustomer(customerEmail, customerDoorstepInvoiceEmail(checkObj, enrichedReq));
+        }
+      } else {
+        void NotificationService.emailAdmins(doorstepCheckAlert(checkObj, reqObj));
       }
 
       res.status(201).json({ success: true, message: 'Check saved.', data: check });
