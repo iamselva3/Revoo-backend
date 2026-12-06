@@ -101,8 +101,13 @@ export const adminAlertText = (alert: AdminAlert): string =>
 export class NotificationService {
   private static transporter: nodemailer.Transporter | null = null;
 
-  /** SMTP is usable when a host or well-known service plus real credentials are configured. */
+  public static hasWebhookConfigured(): boolean {
+    return /^https?:\/\/\S+$/i.test(config.email.webhookUrl);
+  }
+
+  /** Email is usable when either an HTTPS mail webhook (port 443) or SMTP credentials are set. */
   public static isEmailConfigured(): boolean {
+    if (NotificationService.hasWebhookConfigured()) return true;
     const { smtpService, smtpHost, smtpUser, smtpPass } = config.email;
     const hasServer = Boolean(smtpService || smtpHost);
     return (
@@ -115,18 +120,71 @@ export class NotificationService {
   private static getMailTransporter(): nodemailer.Transporter {
     if (!this.transporter) {
       const { smtpService, smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass } = config.email;
+      const timeouts = { connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 };
       this.transporter = nodemailer.createTransport(
         smtpService
-          ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass } }
+          ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass }, ...timeouts }
           : {
               host: smtpHost,
               port: smtpPort,
               secure: smtpSecure,
               auth: { user: smtpUser, pass: smtpPass },
+              ...timeouts,
             }
       );
     }
     return this.transporter;
+  }
+
+  private static async dispatchEmail(payload: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    replyTo?: string;
+  }): Promise<void> {
+    if (NotificationService.hasWebhookConfigured()) {
+      const response = await fetch(config.email.webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: config.email.webhookSecret || undefined,
+          to: payload.to,
+          replyTo: payload.replyTo || undefined,
+          fromName: config.email.fromName,
+          subject: payload.subject,
+          text: payload.text,
+          html: payload.html,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const raw = await response.text();
+      if (!response.ok) {
+        throw new Error(`Email webhook HTTP ${response.status}: ${raw.slice(0, 200)}`);
+      }
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.ok === false) {
+            throw new Error(parsed.error || 'Email webhook rejected request');
+          }
+        } catch (err: any) {
+          // Non-JSON 2xx (or parseable error thrown above)
+          if (err instanceof SyntaxError) return;
+          throw err;
+        }
+      }
+      return;
+    }
+
+    await NotificationService.getMailTransporter().sendMail({
+      from: NotificationService.fromAddress(),
+      to: payload.to,
+      replyTo: payload.replyTo || undefined,
+      subject: payload.subject,
+      text: payload.text,
+      html: payload.html,
+    });
   }
 
   private static fromAddress(): string {
@@ -207,11 +265,10 @@ export class NotificationService {
       return { success: true, delivered: false, message: 'WhatsApp OTP sent (Development sandbox)' };
     }
 
-    // Email OTP via nodemailer
+    // Email OTP via HTTPS webhook or nodemailer
     if (NotificationService.isEmailConfigured()) {
       try {
-        await NotificationService.getMailTransporter().sendMail({
-          from: NotificationService.fromAddress(),
+        await NotificationService.dispatchEmail({
           to: destination,
           subject: `${otp} is your Genie sign-in code`,
           text: messageBody,
@@ -244,8 +301,7 @@ export class NotificationService {
       return false;
     }
     try {
-      await NotificationService.getMailTransporter().sendMail({
-        from: NotificationService.fromAddress(),
+      await NotificationService.dispatchEmail({
         to,
         replyTo: mail.replyTo || undefined,
         subject: mail.subject,

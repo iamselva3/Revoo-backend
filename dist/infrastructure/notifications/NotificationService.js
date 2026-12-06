@@ -60,8 +60,13 @@ const adminAlertText = (alert) => [
 exports.adminAlertText = adminAlertText;
 class NotificationService {
     static transporter = null;
-    /** SMTP is usable when a host or well-known service plus real credentials are configured. */
+    static hasWebhookConfigured() {
+        return /^https?:\/\/\S+$/i.test(index_js_1.config.email.webhookUrl);
+    }
+    /** Email is usable when either an HTTPS mail webhook (port 443) or SMTP credentials are set. */
     static isEmailConfigured() {
+        if (NotificationService.hasWebhookConfigured())
+            return true;
         const { smtpService, smtpHost, smtpUser, smtpPass } = index_js_1.config.email;
         const hasServer = Boolean(smtpService || smtpHost);
         return (hasServer &&
@@ -71,16 +76,63 @@ class NotificationService {
     static getMailTransporter() {
         if (!this.transporter) {
             const { smtpService, smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass } = index_js_1.config.email;
+            const timeouts = { connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 };
             this.transporter = nodemailer_1.default.createTransport(smtpService
-                ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass } }
+                ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass }, ...timeouts }
                 : {
                     host: smtpHost,
                     port: smtpPort,
                     secure: smtpSecure,
                     auth: { user: smtpUser, pass: smtpPass },
+                    ...timeouts,
                 });
         }
         return this.transporter;
+    }
+    static async dispatchEmail(payload) {
+        if (NotificationService.hasWebhookConfigured()) {
+            const response = await fetch(index_js_1.config.email.webhookUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    secret: index_js_1.config.email.webhookSecret || undefined,
+                    to: payload.to,
+                    replyTo: payload.replyTo || undefined,
+                    fromName: index_js_1.config.email.fromName,
+                    subject: payload.subject,
+                    text: payload.text,
+                    html: payload.html,
+                }),
+                signal: AbortSignal.timeout(15000),
+            });
+            const raw = await response.text();
+            if (!response.ok) {
+                throw new Error(`Email webhook HTTP ${response.status}: ${raw.slice(0, 200)}`);
+            }
+            if (raw) {
+                try {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.ok === false) {
+                        throw new Error(parsed.error || 'Email webhook rejected request');
+                    }
+                }
+                catch (err) {
+                    // Non-JSON 2xx (or parseable error thrown above)
+                    if (err instanceof SyntaxError)
+                        return;
+                    throw err;
+                }
+            }
+            return;
+        }
+        await NotificationService.getMailTransporter().sendMail({
+            from: NotificationService.fromAddress(),
+            to: payload.to,
+            replyTo: payload.replyTo || undefined,
+            subject: payload.subject,
+            text: payload.text,
+            html: payload.html,
+        });
     }
     static fromAddress() {
         return `"${index_js_1.config.email.fromName}" <${index_js_1.config.email.from}>`;
@@ -148,11 +200,10 @@ class NotificationService {
             console.log(`[WHATSAPP ADAPTER (DEV)] OTP for ${destination}: ${otp}`);
             return { success: true, delivered: false, message: 'WhatsApp OTP sent (Development sandbox)' };
         }
-        // Email OTP via nodemailer
+        // Email OTP via HTTPS webhook or nodemailer
         if (NotificationService.isEmailConfigured()) {
             try {
-                await NotificationService.getMailTransporter().sendMail({
-                    from: NotificationService.fromAddress(),
+                await NotificationService.dispatchEmail({
                     to: destination,
                     subject: `${otp} is your Genie sign-in code`,
                     text: messageBody,
@@ -185,8 +236,7 @@ class NotificationService {
             return false;
         }
         try {
-            await NotificationService.getMailTransporter().sendMail({
-                from: NotificationService.fromAddress(),
+            await NotificationService.dispatchEmail({
                 to,
                 replyTo: mail.replyTo || undefined,
                 subject: mail.subject,

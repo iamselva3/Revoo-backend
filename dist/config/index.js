@@ -49,6 +49,10 @@ exports.config = {
         smtpPass: process.env.SMTP_PASS || '',
         from: process.env.EMAIL_FROM || process.env.SMTP_USER || 'genietnsupportteam@gmail.com',
         fromName: process.env.EMAIL_FROM_NAME || 'Genie',
+        // Optional HTTPS email relay (e.g. Google Apps Script Web App on port 443) for hosts like
+        // Render Free Tier that block outbound SMTP ports 25/465/587.
+        webhookUrl: (process.env.EMAIL_WEBHOOK_URL || '').trim(),
+        webhookSecret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim(),
     },
     adminAlerts: {
         // Who gets an email for every new pickup request, Buy order and enquiry (comma-separated)

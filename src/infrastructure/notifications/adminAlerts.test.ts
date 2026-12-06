@@ -3,6 +3,7 @@
  * that sending goes to genietnsupport@gmail.com, never throws, and never runs in tests by accident.
  */
 import { NotificationService, adminAlertHtml, adminAlertText } from './NotificationService.js';
+import { config } from '../../config/index.js';
 import {
   customerDoorstepInvoiceEmail,
   customerEnquiryConfirmationEmail,
@@ -167,6 +168,51 @@ describe('admin alert emails', () => {
       const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
       await expect(NotificationService.emailAdmins(newEnquiryAlert({ ticketNumber: 'T', name: 'n', email: 'e@x.co', subject: 's', message: 'm' }))).resolves.toBe(false);
       expect(log).toHaveBeenCalled();
+    });
+
+    it('sends mail over HTTPS when EMAIL_WEBHOOK_URL is configured (Google Apps Script relay)', async () => {
+      process.env.NODE_ENV = 'production';
+      const origUrl = config.email.webhookUrl;
+      const origSecret = config.email.webhookSecret;
+      config.email.webhookUrl = 'https://script.google.com/macros/s/test-deploy-id/exec';
+      config.email.webhookSecret = 'relay-secret-123';
+      const origFetch = global.fetch;
+      const fetchMock = jest.fn().mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({ ok: true }),
+      });
+      global.fetch = fetchMock as any;
+
+      try {
+        const mail = partnerCredentialsEmail(
+          { fullName: 'Selva Ganesh', employeeCode: 'GENIE-TN-106', phone: '9876543210' },
+          '482913',
+          { isReset: false }
+        );
+        expect(await NotificationService.emailPartner('imselva1512@gmail.com', mail)).toBe(true);
+        expect(sendMail).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchMock.mock.calls[0];
+        expect(url).toBe('https://script.google.com/macros/s/test-deploy-id/exec');
+        expect(init.method).toBe('POST');
+        const body = JSON.parse(init.body);
+        expect(body.secret).toBe('relay-secret-123');
+        expect(body.to).toBe('imselva1512@gmail.com');
+        expect(body.text).toContain('6-digit PIN: 482913');
+
+        // JSON { ok: false } is logged and returns false cleanly
+        fetchMock.mockResolvedValueOnce({
+          ok: true,
+          text: async () => JSON.stringify({ ok: false, error: 'Bad secret' }),
+        });
+        const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        expect(await NotificationService.emailPartner('imselva1512@gmail.com', mail)).toBe(false);
+        expect(log).toHaveBeenCalled();
+      } finally {
+        config.email.webhookUrl = origUrl;
+        config.email.webhookSecret = origSecret;
+        global.fetch = origFetch;
+      }
     });
   });
 
