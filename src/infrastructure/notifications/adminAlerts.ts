@@ -74,14 +74,24 @@ const conditionSummary = (declared: any): string | undefined => {
   return lines.length ? lines.join('\n') : undefined;
 };
 
+const formatPickupAddress = (addr: any): string | undefined => {
+  const a = addr || {};
+  const text = [
+    a.street,
+    a.area,
+    a.landmark ? `Landmark: ${a.landmark}` : null,
+    [a.city, a.state].filter(Boolean).join(', ') + (a.pincode ? ` - ${a.pincode}` : ''),
+  ]
+    .filter((v) => v && String(v).trim())
+    .join('\n');
+  return text || undefined;
+};
+
 export const newPickupRequestAlert = (r: any): AdminAlert => {
   const device = deviceName(r.deviceDetails?.brandName, r.deviceDetails?.modelName);
   const storage = r.deviceDetails?.storageCapacity;
   const amount = rupees(r.indicativeEstimate?.estimatedAmount);
-  const a = r.pickupAddress || {};
-  const address = [a.street, a.area, a.landmark ? `Landmark: ${a.landmark}` : null, [a.city, a.state].filter(Boolean).join(', ') + (a.pincode ? ` - ${a.pincode}` : '')]
-    .filter((v) => v && String(v).trim())
-    .join('\n');
+  const address = formatPickupAddress(r.pickupAddress);
   const when = [pickupDay(r.scheduledPickupDate), r.preferredTimeWindow].filter(Boolean);
   const uniqueWhen = when.filter((v, i) => when.indexOf(v) === i).join(' · ');
 
@@ -167,6 +177,105 @@ const saleInvoiceNumber = (requestNumber?: string) => {
   return clean ? `GENIE-INV-${clean}` : 'GENIE-INV';
 };
 
+const LABEL_ENUM: Record<string, string> = {
+  NO_SPOT: 'No spots',
+  MINOR_SPOTS: 'Minor spots',
+  MAJOR_SPOTS_OR_LINES: 'Major spots / lines',
+  NO_SCRATCH: 'No scratches',
+  MINOR_SCRATCHES: 'Minor scratches',
+  HEAVY_SCRATCHES: 'Heavy scratches',
+  CRACKED_GLASS: 'Cracked or broken glass',
+  NO_DEFECTS: 'No defects',
+  BACK_PANEL_BROKEN: 'Back panel broken',
+  MINOR_DENT_OR_SCRATCHES: 'Minor dent / scratches',
+  HEAVY_DENT: 'Heavy dent',
+  BENT_OR_BROKEN: 'Bent or broken frame',
+  BELOW_3_MONTHS: 'Below 3 months',
+  '3_TO_6_MONTHS': '3–6 months',
+  '6_TO_11_MONTHS': '6–11 months',
+  ABOVE_11_MONTHS: 'Above 11 months',
+};
+
+const HARDWARE_FAULT_LABELS: Record<string, string> = {
+  batteryHealthBelow83: 'Battery health < 83%',
+  frontCameraNotWorking: 'Front camera issue',
+  backCameraNotWorking: 'Back camera issue',
+  cameraGlassBroken: 'Camera glass broken',
+  networkProblem: 'Network issue',
+  chargingPortNotWorking: 'Charging port issue',
+  wifiOrBluetoothNotWorking: 'Wi-Fi / Bluetooth issue',
+  earSpeakerNotWorking: 'Ear speaker issue',
+  microphoneNotWorking: 'Microphone issue',
+  biometricsNotWorking: 'Fingerprint / Face ID issue',
+  powerButtonNotWorking: 'Power button issue',
+  volumeButtonNotWorking: 'Volume button issue',
+  vibratorNotWorking: 'Vibrator issue',
+  proximitySensorNotWorking: 'Proximity sensor issue',
+};
+
+const formatEnum = (v?: string) => (v ? LABEL_ENUM[v] || v.replace(/_/g, ' ').toLowerCase() : undefined);
+
+/** Human-readable summary of all condition answers the collecting partner entered. */
+const formatCheckedCondition = (c: any): string | undefined => {
+  if (!c || typeof c !== 'object') return undefined;
+  const lines: string[] = [];
+  const bq = c.basicQuestions || {};
+  if (bq.isPhoneWorking === false) {
+    lines.push('Power / Basic: Does not switch on');
+    return lines.join('\n');
+  }
+  const basics = [
+    bq.isPhoneWorking !== undefined ? `Powers on: ${bq.isPhoneWorking ? 'Yes' : 'No'}` : null,
+    bq.isTouchscreenWorking !== undefined ? `Touch working: ${bq.isTouchscreenWorking ? 'Yes' : 'No'}` : null,
+    bq.isDisplayOriginal !== undefined ? `Display original: ${bq.isDisplayOriginal ? 'Yes' : 'No'}` : null,
+  ].filter(Boolean);
+  if (basics.length) lines.push(basics.join(' · '));
+  if (c.screenDisplayCondition) lines.push(`Screen display: ${formatEnum(c.screenDisplayCondition)}`);
+  if (c.touchGlassCondition) lines.push(`Touch glass: ${formatEnum(c.touchGlassCondition)}`);
+  if (c.backPanelCondition) lines.push(`Back panel: ${formatEnum(c.backPanelCondition)}`);
+  if (c.sidePanelCondition) lines.push(`Side frame: ${formatEnum(c.sidePanelCondition)}`);
+
+  const faults = Object.entries(c.hardwareFaults || {})
+    .filter(([, active]) => Boolean(active))
+    .map(([key]) => HARDWARE_FAULT_LABELS[key] || key);
+  if (faults.length) lines.push(`Hardware faults: ${faults.join(', ')}`);
+
+  const accessories = [
+    c.hasOriginalCharger ? 'Original charger' : null,
+    c.hasOriginalBox ? 'Original box' : null,
+    c.hasValidBill ? 'Valid bill' : null,
+    bq.hasValidWarranty ? 'Valid warranty' : null,
+    c.deviceAge ? `Age: ${formatEnum(c.deviceAge)}` : null,
+  ].filter(Boolean);
+  if (accessories.length) lines.push(`Extras / Docs: ${accessories.join(' · ')}`);
+
+  return lines.length ? lines.join('\n') : undefined;
+};
+
+const formatCheckedBreakdown = (breakdown: any): string | undefined =>
+  Array.isArray(breakdown) && breakdown.length
+    ? breakdown
+        .map((b: any) => {
+          const adj = Number(b.adjustment) || 0;
+          const amount = adj < 0 ? `−${rupees(-adj)}` : adj > 0 ? `+${rupees(adj)}` : '₹0';
+          const desc = b.description ? ` (${b.description})` : '';
+          return `${b.component}${desc}: ${amount}`;
+        })
+        .join('\n')
+    : undefined;
+
+const storageSummary = (check: any): string | undefined => {
+  const booked = check?.device?.bookedStorage;
+  const checked = check?.device?.checkedStorage;
+  if (booked && checked && booked !== checked) return `${checked} (booked ${booked})`;
+  return checked || booked;
+};
+
+const photoSummary = (photoUrls: any): string | undefined =>
+  Array.isArray(photoUrls) && photoUrls.length
+    ? `${photoUrls.length} uploaded\n${photoUrls.slice(0, 5).join('\n')}`
+    : undefined;
+
 /** A pickup partner's check at the door changed the price, or the pickup didn't go ahead. */
 export const doorstepCheckAlert = (check: any, r: any): AdminAlert => {
   const device = deviceName(check.device?.brandName, check.device?.modelName);
@@ -185,14 +294,16 @@ export const doorstepCheckAlert = (check: any, r: any): AdminAlert => {
       { label: 'Request number', value: check.requestNumber },
       { label: 'Partner', value: [check.partnerName, check.partnerCode].filter(Boolean).join(' · ') },
       { label: 'Customer', value: r?.customerDetails?.fullName },
-      { label: 'Device', value: [device, check.device?.checkedStorage].filter(Boolean).join(' · ') },
+      { label: 'Device', value: [device, storageSummary(check)].filter(Boolean).join(' · ') },
       { label: 'Quoted price', value: rupees(check.quotedAmount) },
       { label: 'Final price', value: rupees(check.finalAmount) },
       { label: 'What changed', value: changes || undefined },
+      { label: 'Partner entered condition', value: formatCheckedCondition(check.checkedCondition) },
+      { label: 'Checked price breakdown', value: formatCheckedBreakdown(check.checkedBreakdown) },
       { label: 'Result', value: [OUTCOME_LABELS[check.outcome] || check.outcome, check.notBuyableReason].filter(Boolean).join(': ') },
       { label: 'IMEI / serial', value: check.imei },
       { label: 'Partner notes', value: check.notes },
-      { label: 'Photos', value: Array.isArray(check.photoUrls) && check.photoUrls.length ? `${check.photoUrls.length} taken` : undefined },
+      { label: 'Photos', value: photoSummary(check.photoUrls) },
       { label: 'Checked on', value: submittedAt(check.createdAt ? new Date(check.createdAt) : undefined) },
     ],
     link: r?._id ? { label: 'Open request in admin', url: `${config.adminAlerts.adminUrl}/requests/${r._id}` } : undefined,
@@ -207,7 +318,7 @@ export const doorstepFinalizedInvoiceAdminAlert = (check: any, r: any): AdminAle
   const priceNote = diff === 0 ? 'Unchanged' : diff < 0 ? `Reduced by ${rupees(-diff)}` : `Raised by ${rupees(diff)}`;
   return {
     subject: `Finalized invoice ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
-    intro: 'A pickup partner has finalized the sale amount with the customer at the doorstep. Invoice details below.',
+    intro: 'A pickup partner has finalized the sale amount with the customer at the doorstep. Full inspection, reduction & invoice details below.',
     replyTo: r?.customerDetails?.email || undefined,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
@@ -216,14 +327,18 @@ export const doorstepFinalizedInvoiceAdminAlert = (check: any, r: any): AdminAle
       { label: 'Seller', value: r?.customerDetails?.fullName },
       phoneField('Phone', r?.customerDetails?.phone),
       emailField('Email', r?.customerDetails?.email),
-      { label: 'Device', value: [device, check.device?.checkedStorage].filter(Boolean).join(' · ') },
+      { label: 'Pickup address', value: formatPickupAddress(r?.pickupAddress) },
+      { label: 'Device', value: [device, storageSummary(check)].filter(Boolean).join(' · ') },
       { label: 'IMEI / serial', value: check.imei },
       { label: 'Quoted price', value: rupees(check.quotedAmount) },
       { label: 'Price adjustment', value: priceNote },
       { label: 'What changed', value: changeLines(check) },
+      { label: 'Partner entered condition', value: formatCheckedCondition(check.checkedCondition) },
+      { label: 'Checked price breakdown', value: formatCheckedBreakdown(check.checkedBreakdown) },
       { label: 'Finalized amount', value: rupees(check.finalAmount) },
       { label: 'Payout', value: payout(r?.payoutDetails) },
       { label: 'Partner notes', value: check.notes },
+      { label: 'Photos', value: photoSummary(check.photoUrls) },
       { label: 'Finalized on', value: submittedAt(check.createdAt ? new Date(check.createdAt) : undefined) },
     ],
     link: r?._id ? { label: 'Open request in admin', url: `${config.adminAlerts.adminUrl}/requests/${r._id}` } : undefined,
@@ -262,10 +377,7 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
   const device = deviceName(r.deviceDetails?.brandName, r.deviceDetails?.modelName);
   const storage = r.deviceDetails?.storageCapacity;
   const amount = rupees(r.indicativeEstimate?.estimatedAmount);
-  const a = r.pickupAddress || {};
-  const address = [a.street, a.area, a.landmark ? `Landmark: ${a.landmark}` : null, [a.city, a.state].filter(Boolean).join(', ') + (a.pincode ? ` - ${a.pincode}` : '')]
-    .filter((v) => v && String(v).trim())
-    .join('\n');
+  const address = formatPickupAddress(r.pickupAddress);
   const when = [pickupDay(r.scheduledPickupDate), r.preferredTimeWindow].filter(Boolean);
   const uniqueWhen = when.filter((v, i) => when.indexOf(v) === i).join(' · ');
   const name = r.customerDetails?.fullName?.trim();
@@ -380,5 +492,84 @@ export const customerPayoutInvoiceEmail = (payment: any, r: any): AdminAlert => 
       emailField('Support email', config.email.from),
     ],
     footer: `Sent by Genie · Support: ${config.email.from}`,
+  };
+};
+
+/** Assignment notification sent to a pickup partner when Admin assigns a collection to them. */
+export const partnerAssignmentEmail = (
+  employee: { fullName?: string; employeeCode?: string },
+  r: any,
+  opts?: { scheduledDate?: Date | string; timeSlot?: string; notes?: string; assignedBy?: string }
+): AdminAlert => {
+  const device = deviceName(r?.deviceDetails?.brandName, r?.deviceDetails?.modelName);
+  const storage = r?.deviceDetails?.storageCapacity;
+  const amount = rupees(r?.indicativeEstimate?.estimatedAmount);
+  const name = employee?.fullName?.trim();
+  const rawDate =
+    opts?.scheduledDate instanceof Date
+      ? opts.scheduledDate.toISOString()
+      : opts?.scheduledDate || r?.scheduledPickupDate;
+  const whenParts = [pickupDay(rawDate), opts?.timeSlot || r?.preferredTimeWindow].filter(Boolean);
+  const scheduledWhen = whenParts.filter((v, i) => whenParts.indexOf(v) === i).join(' · ');
+  const partnerPortalBase = `${config.adminAlerts.webUrl}/partner`;
+
+  return {
+    greeting: name ? `Hi ${name},` : 'Hello,',
+    subject: `Pickup assigned ${r?.requestNumber || ''}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`.trim(),
+    intro:
+      'You have been assigned a doorstep device pickup on Genie. Enter the booking code below in the Partner App (or tap Open in Partner App) to view and complete the doorstep check.',
+    replyTo: config.email.from,
+    fields: [
+      { label: 'Partner check code', value: r?.requestNumber },
+      { label: 'Partner ID', value: employee?.employeeCode },
+      { label: 'Customer name', value: r?.customerDetails?.fullName },
+      phoneField('Customer phone', r?.customerDetails?.phone),
+      phoneField('Alternate phone', r?.customerDetails?.alternatePhone),
+      emailField('Customer email', r?.customerDetails?.email),
+      { label: 'Device', value: [device, storage].filter(Boolean).join(' · ') },
+      { label: 'Quoted price', value: amount },
+      { label: 'Condition', value: conditionSummary(r?.declaredCondition) },
+      { label: 'Pickup address', value: formatPickupAddress(r?.pickupAddress) },
+      { label: 'Scheduled pickup', value: scheduledWhen || undefined },
+      { label: 'Payout mode', value: payout(r?.payoutDetails) },
+      { label: 'Admin notes', value: opts?.notes?.trim() || undefined },
+      { label: 'Assigned by', value: opts?.assignedBy?.trim() || undefined },
+      emailField('Support email', config.email.from),
+    ],
+    link: r?.requestNumber
+      ? { label: 'Open in Partner App', url: `${partnerPortalBase}?r=${encodeURIComponent(r.requestNumber)}` }
+      : undefined,
+    footer: `Genie Partner Portal: ${partnerPortalBase} · Support: ${config.email.from}`,
+  };
+};
+
+/** Welcome or passcode-reset email sent to a pickup partner with their login PIN and Partner ID. */
+export const partnerCredentialsEmail = (
+  employee: { fullName?: string; employeeCode?: string; phone?: string },
+  pin: string,
+  opts?: { isReset?: boolean }
+): AdminAlert => {
+  const name = employee?.fullName?.trim();
+  const code = employee?.employeeCode?.trim();
+  const partnerPortalUrl = `${config.adminAlerts.webUrl}/partner`;
+  const isReset = Boolean(opts?.isReset);
+
+  return {
+    greeting: name ? `Hi ${name},` : 'Hello,',
+    subject: isReset
+      ? `Your Genie Partner PIN was reset${code ? ` (${code})` : ''}`
+      : `Welcome to Genie Partner App${code ? ` (${code})` : ''}`,
+    intro: isReset
+      ? 'Your 6-digit Genie Partner App passcode has been reset by the admin team. Use your updated details below to sign in.'
+      : 'Your Genie Pickup Partner account has been created. Use the Partner ID, phone number and 6-digit passcode below to sign in to the Partner App.',
+    replyTo: config.email.from,
+    fields: [
+      { label: 'Partner ID', value: code },
+      phoneField('Login phone', employee?.phone),
+      { label: '6-digit PIN', value: pin },
+      emailField('Support email', config.email.from),
+    ],
+    link: { label: 'Open Partner App', url: partnerPortalUrl },
+    footer: `Genie Partner Portal: ${partnerPortalUrl} · Support: ${config.email.from}`,
   };
 };

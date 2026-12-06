@@ -270,15 +270,33 @@ export class NotificationService {
     return NotificationService.sendTemplatedEmail(to.join(', '), alert, 'Admin');
   }
 
+  private static async emailIfValid(
+    to: string | null | undefined,
+    mail: AdminAlert,
+    label: string,
+    skipSyntheticRevoo = false
+  ): Promise<boolean> {
+    if (typeof to !== 'string') return false;
+    const clean = to.trim();
+    if (!EMAIL_FORMAT.test(clean)) return false;
+    if (skipSyntheticRevoo && /@revoo\.com$/i.test(clean)) return false;
+    return NotificationService.sendTemplatedEmail(clean, mail, label);
+  }
+
   /**
    * Emails a customer confirmation or finalized invoice receipt. Never throws; skips invalid/missing
    * addresses and never runs during automated tests.
    */
   public static async emailCustomer(to: string | null | undefined, mail: AdminAlert): Promise<boolean> {
-    if (typeof to !== 'string') return false;
-    const clean = to.trim();
-    if (!EMAIL_FORMAT.test(clean)) return false;
-    return NotificationService.sendTemplatedEmail(clean, mail, 'Customer');
+    return NotificationService.emailIfValid(to, mail, 'Customer');
+  }
+
+  /**
+   * Emails an assigned pickup partner with booking details and partner check codes. Never throws;
+   * skips missing, invalid, or legacy seeded @revoo.com placeholder emails.
+   */
+  public static async emailPartner(to: string | null | undefined, mail: AdminAlert): Promise<boolean> {
+    return NotificationService.emailIfValid(to, mail, 'Partner', true);
   }
 
   public static async notify(options: SendNotificationOptions): Promise<void> {

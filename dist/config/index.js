@@ -58,6 +58,8 @@ exports.config = {
             .filter(Boolean),
         // The admin portal, for the "Open in admin" button
         adminUrl: (process.env.ADMIN_URL || 'https://admin.genietn.in').replace(/\/+$/, ''),
+        // The public web app / partner portal base URL, for partner assignment links
+        webUrl: (process.env.WEB_URL || 'https://genietn.in').replace(/\/+$/, ''),
     },
     google: {
         // Comma-separated extra OAuth client IDs whose Google tokens we accept (e.g. web + Android).

@@ -13,6 +13,8 @@ import {
   newBuyOrderAlert,
   newEnquiryAlert,
   newPickupRequestAlert,
+  partnerAssignmentEmail,
+  partnerCredentialsEmail,
 } from './adminAlerts.js';
 
 const booking = {
@@ -129,14 +131,34 @@ describe('admin alert emails', () => {
       expect(await NotificationService.emailCustomer('not-an-email', customerPickupConfirmationEmail(booking))).toBe(false);
       expect(sendMail).not.toHaveBeenCalled();
 
-      expect(
-        await NotificationService.emailCustomer('selva@example.com', customerPickupConfirmationEmail(booking))
-      ).toBe(true);
+      expect(await NotificationService.emailCustomer('selva@example.com', customerPickupConfirmationEmail(booking))).toBe(true);
       const mail = sendMail.mock.calls[0][0];
       expect(mail.to).toBe('selva@example.com');
       expect(mail.subject).toContain('GENIE-2026-1042');
       expect(mail.html).toContain('Hi Selva Ganesh');
       expect(mail.text).toContain('genietnsupportteam@gmail.com');
+    });
+
+    it('emailPartner emails real addresses and skips blank, invalid or seeded @revoo.com placeholders', async () => {
+      process.env.NODE_ENV = 'production';
+      const mail = partnerAssignmentEmail(
+        { fullName: 'Karthik Raja', employeeCode: 'GENIE-TN-010' },
+        booking,
+        { scheduledDate: new Date('2026-11-18T10:00:00Z'), timeSlot: 'Morning (10 AM - 1 PM)', notes: 'Call before arriving' }
+      );
+      expect(await NotificationService.emailPartner('', mail)).toBe(false);
+      expect(await NotificationService.emailPartner('not-an-email', mail)).toBe(false);
+      expect(await NotificationService.emailPartner('karthik.raja@revoo.com', mail)).toBe(false);
+      expect(sendMail).not.toHaveBeenCalled();
+
+      expect(await NotificationService.emailPartner('karthik@genietn.in', mail)).toBe(true);
+      const sent = sendMail.mock.calls[0][0];
+      expect(sent.to).toBe('karthik@genietn.in');
+      expect(sent.subject).toContain('GENIE-2026-1042');
+      expect(sent.text).toContain('Partner check code: GENIE-2026-1042');
+      expect(sent.text).toContain('Partner ID: GENIE-TN-010');
+      expect(sent.html).toContain('Hi Karthik Raja');
+      expect(sent.html).toContain('https://genietn.in/partner?r=GENIE-2026-1042');
     });
 
     it('a mail-server failure is logged, never thrown', async () => {
@@ -222,6 +244,74 @@ describe('admin alert emails', () => {
         shippingAddress: 'Anna Nagar, Chennai',
       });
       expect(buyInvoice.subject).toBe('Order invoice GENIE-INV-849201 (GENIE-982142): Galaxy S24 Ultra · ₹84,999');
+    });
+
+    test('partner assignment email contains booking details, partner check code, partner code and portal link', () => {
+      const assignment = partnerAssignmentEmail(
+        { fullName: 'Karthik Raja', employeeCode: 'GENIE-TN-010' },
+        booking,
+        {
+          scheduledDate: '2026-11-27',
+          timeSlot: 'Morning (10 AM - 1 PM)',
+          notes: 'Verify charger in box',
+          assignedBy: 'Ops Admin',
+        }
+      );
+      expect(assignment.greeting).toBe('Hi Karthik Raja,');
+      expect(assignment.subject).toBe('Pickup assigned GENIE-2026-1042: Apple iPhone 15 Pro (256GB) · ₹61,250');
+      expect(field(assignment, 'Partner check code')?.value).toBe('GENIE-2026-1042');
+      expect(field(assignment, 'Partner ID')?.value).toBe('GENIE-TN-010');
+      expect(field(assignment, 'Customer name')?.value).toBe('Selva Ganesh');
+      expect(field(assignment, 'Customer phone')?.value).toBe('+91 98450 12345');
+      expect(field(assignment, 'Pickup address')?.value).toContain('No. 42, North Mada Street');
+      expect(field(assignment, 'Admin notes')?.value).toBe('Verify charger in box');
+      expect(field(assignment, 'Assigned by')?.value).toBe('Ops Admin');
+      expect(assignment.link?.url).toBe('https://genietn.in/partner?r=GENIE-2026-1042');
+    });
+
+    test('partner credentials email formats both welcome PIN and PIN reset notices', () => {
+      const welcome = partnerCredentialsEmail(
+        { fullName: 'Karthik Raja', employeeCode: 'GENIE-TN-010', phone: '9876543210' },
+        '482913',
+        { isReset: false }
+      );
+      expect(welcome.greeting).toBe('Hi Karthik Raja,');
+      expect(welcome.subject).toBe('Welcome to Genie Partner App (GENIE-TN-010)');
+      expect(field(welcome, 'Partner ID')?.value).toBe('GENIE-TN-010');
+      expect(field(welcome, 'Login phone')?.value).toBe('+91 98765 43210');
+      expect(field(welcome, '6-digit PIN')?.value).toBe('482913');
+      expect(welcome.link?.url).toBe('https://genietn.in/partner');
+
+      const reset = partnerCredentialsEmail(
+        { fullName: 'Karthik Raja', employeeCode: 'GENIE-TN-010', phone: '9876543210' },
+        '917364',
+        { isReset: true }
+      );
+      expect(reset.subject).toBe('Your Genie Partner PIN was reset (GENIE-TN-010)');
+      expect(field(reset, '6-digit PIN')?.value).toBe('917364');
+    });
+
+    test('doorstep finalized admin alert includes entered condition, breakdown, photos and reductions', () => {
+      const detailedCheck = {
+        ...check,
+        checkedCondition: {
+          basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: false },
+          screenDisplayCondition: 'NO_SPOT',
+          touchGlassCondition: 'CRACKED_GLASS',
+          hardwareFaults: { batteryHealthBelow83: true },
+          hasOriginalCharger: true,
+        },
+        checkedBreakdown: [
+          { component: 'Touch glass', description: 'Cracked or broken', adjustment: -19600 },
+          { component: 'Battery health', description: 'Below 83%', adjustment: -2500 },
+        ],
+        photoUrls: ['https://cdn.genie.test/doorstep/1.jpg'],
+      };
+      const alert = doorstepFinalizedInvoiceAdminAlert(detailedCheck, booking);
+      expect(field(alert, 'Partner entered condition')?.value).toContain('Touch glass: Cracked or broken glass');
+      expect(field(alert, 'Partner entered condition')?.value).toContain('Battery health < 83%');
+      expect(field(alert, 'Checked price breakdown')?.value).toContain('Touch glass (Cracked or broken): −₹19,600');
+      expect(field(alert, 'Photos')?.value).toContain('https://cdn.genie.test/doorstep/1.jpg');
     });
   });
 });

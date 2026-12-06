@@ -60,6 +60,35 @@ class TokenService {
     static hashOtp(otp) {
         return crypto_1.default.createHash('sha256').update(otp).digest('hex');
     }
+    static partnerPinCipherKey() {
+        const secret = process.env.PARTNER_PIN_ENCRYPTION_KEY || index_js_1.config.jwt.accessSecret;
+        return crypto_1.default.createHash('sha256').update(secret).digest();
+    }
+    static encryptPartnerPin(pin) {
+        const iv = crypto_1.default.randomBytes(12);
+        const cipher = crypto_1.default.createCipheriv('aes-256-gcm', TokenService.partnerPinCipherKey(), iv);
+        const encrypted = Buffer.concat([cipher.update(pin, 'utf8'), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+    }
+    static decryptPartnerPin(payload) {
+        if (!payload || typeof payload !== 'string')
+            return null;
+        const parts = payload.split(':');
+        if (parts.length !== 4 || parts[0] !== 'v1')
+            return null;
+        try {
+            const iv = Buffer.from(parts[1], 'hex');
+            const tag = Buffer.from(parts[2], 'hex');
+            const encrypted = Buffer.from(parts[3], 'hex');
+            const decipher = crypto_1.default.createDecipheriv('aes-256-gcm', TokenService.partnerPinCipherKey(), iv);
+            decipher.setAuthTag(tag);
+            return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+        }
+        catch {
+            return null;
+        }
+    }
 }
 exports.TokenService = TokenService;
 //# sourceMappingURL=tokenService.js.map

@@ -617,13 +617,13 @@ class BuybackRequestController {
                 mongoose_1.default.Types.ObjectId.isValid(collectorStaffId) &&
                 collectorStaffId !== '65e94b281b37f40192a54321';
             let resolvedEmployee = hasRealStaffId
-                ? await Employee_js_1.EmployeeModel.findById(collectorStaffId).select('_id fullName').lean()
+                ? await Employee_js_1.EmployeeModel.findById(collectorStaffId).select('_id fullName employeeCode email partnerAccessEnabled').lean()
                 : null;
             if (!resolvedEmployee && rawName) {
                 resolvedEmployee = await Employee_js_1.EmployeeModel.findOne({
                     fullName: { $regex: `^\\s*${(0, regex_js_1.escapeRegex)(rawName)}\\s*$`, $options: 'i' },
                 })
-                    .select('_id fullName')
+                    .select('_id fullName employeeCode email partnerAccessEnabled')
                     .lean();
             }
             const staffName = resolvedEmployee?.fullName || rawName;
@@ -656,6 +656,14 @@ class BuybackRequestController {
                 resourceId: request._id.toString(),
                 diff: { collectorStaffName, scheduledDate },
             });
+            if (resolvedEmployee?.email) {
+                void NotificationService_js_1.NotificationService.emailPartner(resolvedEmployee.email, (0, adminAlerts_js_1.partnerAssignmentEmail)(resolvedEmployee, request.toObject ? request.toObject() : request, {
+                    scheduledDate: safeDate,
+                    timeSlot: request.assignedCollector?.timeSlot,
+                    notes: typeof notes === 'string' ? notes : undefined,
+                    assignedBy: req.admin?.fullName,
+                }));
+            }
             res.status(200).json({ success: true, message: 'Collection staff assigned successfully.', data: request });
         }
         catch (err) {

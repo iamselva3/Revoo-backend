@@ -12,7 +12,9 @@ import {
   customerDoorstepInvoiceEmail,
   doorstepCheckAlert,
   doorstepFinalizedInvoiceAdminAlert,
+  partnerCredentialsEmail,
 } from '../../infrastructure/notifications/adminAlerts.js';
+import { serializeAdminEmployee } from './EmployeeController.js';
 import { UserModel } from '../../infrastructure/database/models/User.js';
 import { normalizeIndianMobile } from '../../shared/contact.js';
 import { escapeRegex } from '../../shared/regex.js';
@@ -141,8 +143,10 @@ export class PartnerController {
       const candidates = await EmployeeModel.find({ partnerAccessEnabled: true, status: { $ne: 'INACTIVE' } }).select(
         '+partnerPinHash +partnerFailedAttempts +partnerLockedUntil'
       );
+      const upperId = identifier.toUpperCase();
+      const altGenieId = upperId.replace(/^REV-/i, 'GENIE-');
       const employee = candidates.find((e) =>
-        mobile ? normalizeIndianMobile(e.phone) === mobile : e.employeeCode === identifier.toUpperCase()
+        mobile ? normalizeIndianMobile(e.phone) === mobile : e.employeeCode === upperId || e.employeeCode === altGenieId
       );
       if (!employee || !employee.partnerPinHash) {
         return next(new AppError('Wrong phone number or PIN.', 401));
@@ -507,7 +511,7 @@ export class PartnerController {
       const pin = req.body?.pin === undefined || req.body?.pin === null ? '' : String(req.body.pin).trim();
       if (pin && !PIN_PATTERN.test(pin)) return next(new AppError('The PIN must be 6 digits.', 400));
 
-      const employee = await EmployeeModel.findById(id).select('+partnerPinHash');
+      const employee = await EmployeeModel.findById(id).select('+partnerPinHash +partnerPinEncrypted');
       if (!employee) return next(new AppError('Employee not found.', 404));
       if (enabled && !pin && !employee.partnerPinHash) {
         return next(new AppError('Set a 6-digit PIN to give this employee access to the partner app.', 400));
@@ -516,8 +520,12 @@ export class PartnerController {
         return next(new AppError('Add a valid 10-digit mobile number for this employee first: partners sign in with it.', 400));
       }
 
+      const wasAlreadySet = Boolean(employee.partnerPinHash);
       const set: any = { partnerAccessEnabled: enabled, partnerFailedAttempts: 0 };
-      if (pin) set.partnerPinHash = await TokenService.hashPassword(pin);
+      if (pin) {
+        set.partnerPinHash = await TokenService.hashPassword(pin);
+        set.partnerPinEncrypted = TokenService.encryptPartnerPin(pin);
+      }
       await EmployeeModel.updateOne({ _id: employee._id }, { $set: set, $unset: { partnerLockedUntil: 1 } });
 
       await logAuditEvent({
@@ -530,11 +538,18 @@ export class PartnerController {
         resourceId: String(employee._id),
       });
 
-      const updated = await EmployeeModel.findById(employee._id);
+      if (enabled && pin && employee.email) {
+        void NotificationService.emailPartner(
+          employee.email,
+          partnerCredentialsEmail(employee, pin, { isReset: wasAlreadySet })
+        );
+      }
+
+      const updated = await EmployeeModel.findById(employee._id).select('+partnerPinEncrypted');
       res.status(200).json({
         success: true,
         message: enabled ? (pin ? 'PIN saved. The partner can sign in now.' : 'Partner access is on.') : 'Partner access is off.',
-        data: updated,
+        data: serializeAdminEmployee(updated, pin || undefined),
       });
     } catch (err) {
       next(err);

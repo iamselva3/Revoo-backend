@@ -111,5 +111,34 @@ export class TokenService {
   public static hashOtp(otp: string): string {
     return crypto.createHash('sha256').update(otp).digest('hex');
   }
+
+  private static partnerPinCipherKey(): Buffer {
+    const secret = process.env.PARTNER_PIN_ENCRYPTION_KEY || config.jwt.accessSecret;
+    return crypto.createHash('sha256').update(secret).digest();
+  }
+
+  public static encryptPartnerPin(pin: string): string {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', TokenService.partnerPinCipherKey(), iv);
+    const encrypted = Buffer.concat([cipher.update(pin, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+  }
+
+  public static decryptPartnerPin(payload?: string | null): string | null {
+    if (!payload || typeof payload !== 'string') return null;
+    const parts = payload.split(':');
+    if (parts.length !== 4 || parts[0] !== 'v1') return null;
+    try {
+      const iv = Buffer.from(parts[1], 'hex');
+      const tag = Buffer.from(parts[2], 'hex');
+      const encrypted = Buffer.from(parts[3], 'hex');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', TokenService.partnerPinCipherKey(), iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+    } catch {
+      return null;
+    }
+  }
 }
 

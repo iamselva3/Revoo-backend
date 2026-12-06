@@ -14,6 +14,7 @@ const DoorstepPricing_js_1 = require("../../infrastructure/pricing/DoorstepPrici
 const tokenService_js_1 = require("../../infrastructure/security/tokenService.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
 const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts.js");
+const EmployeeController_js_1 = require("./EmployeeController.js");
 const User_js_1 = require("../../infrastructure/database/models/User.js");
 const contact_js_1 = require("../../shared/contact.js");
 const regex_js_1 = require("../../shared/regex.js");
@@ -134,7 +135,9 @@ class PartnerController {
             }
             const mobile = (0, contact_js_1.normalizeIndianMobile)(identifier);
             const candidates = await Employee_js_1.EmployeeModel.find({ partnerAccessEnabled: true, status: { $ne: 'INACTIVE' } }).select('+partnerPinHash +partnerFailedAttempts +partnerLockedUntil');
-            const employee = candidates.find((e) => mobile ? (0, contact_js_1.normalizeIndianMobile)(e.phone) === mobile : e.employeeCode === identifier.toUpperCase());
+            const upperId = identifier.toUpperCase();
+            const altGenieId = upperId.replace(/^REV-/i, 'GENIE-');
+            const employee = candidates.find((e) => mobile ? (0, contact_js_1.normalizeIndianMobile)(e.phone) === mobile : e.employeeCode === upperId || e.employeeCode === altGenieId);
             if (!employee || !employee.partnerPinHash) {
                 return next(new types_js_1.AppError('Wrong phone number or PIN.', 401));
             }
@@ -484,7 +487,7 @@ class PartnerController {
             const pin = req.body?.pin === undefined || req.body?.pin === null ? '' : String(req.body.pin).trim();
             if (pin && !PIN_PATTERN.test(pin))
                 return next(new types_js_1.AppError('The PIN must be 6 digits.', 400));
-            const employee = await Employee_js_1.EmployeeModel.findById(id).select('+partnerPinHash');
+            const employee = await Employee_js_1.EmployeeModel.findById(id).select('+partnerPinHash +partnerPinEncrypted');
             if (!employee)
                 return next(new types_js_1.AppError('Employee not found.', 404));
             if (enabled && !pin && !employee.partnerPinHash) {
@@ -493,9 +496,12 @@ class PartnerController {
             if (enabled && !(0, contact_js_1.normalizeIndianMobile)(employee.phone)) {
                 return next(new types_js_1.AppError('Add a valid 10-digit mobile number for this employee first: partners sign in with it.', 400));
             }
+            const wasAlreadySet = Boolean(employee.partnerPinHash);
             const set = { partnerAccessEnabled: enabled, partnerFailedAttempts: 0 };
-            if (pin)
+            if (pin) {
                 set.partnerPinHash = await tokenService_js_1.TokenService.hashPassword(pin);
+                set.partnerPinEncrypted = tokenService_js_1.TokenService.encryptPartnerPin(pin);
+            }
             await Employee_js_1.EmployeeModel.updateOne({ _id: employee._id }, { $set: set, $unset: { partnerLockedUntil: 1 } });
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
@@ -506,11 +512,14 @@ class PartnerController {
                 resourceType: 'Employee',
                 resourceId: String(employee._id),
             });
-            const updated = await Employee_js_1.EmployeeModel.findById(employee._id);
+            if (enabled && pin && employee.email) {
+                void NotificationService_js_1.NotificationService.emailPartner(employee.email, (0, adminAlerts_js_1.partnerCredentialsEmail)(employee, pin, { isReset: wasAlreadySet }));
+            }
+            const updated = await Employee_js_1.EmployeeModel.findById(employee._id).select('+partnerPinEncrypted');
             res.status(200).json({
                 success: true,
                 message: enabled ? (pin ? 'PIN saved. The partner can sign in now.' : 'Partner access is on.') : 'Partner access is off.',
-                data: updated,
+                data: (0, EmployeeController_js_1.serializeAdminEmployee)(updated, pin || undefined),
             });
         }
         catch (err) {

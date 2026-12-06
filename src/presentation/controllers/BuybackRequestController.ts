@@ -19,6 +19,7 @@ import {
   customerPickupConfirmationEmail,
   customerPayoutInvoiceEmail,
   newPickupRequestAlert,
+  partnerAssignmentEmail,
   payoutCompletedAdminAlert,
 } from '../../infrastructure/notifications/adminAlerts.js';
 import { AppError, RequestStatus, FinalOfferStatus, PaymentMethod, PaymentStatus, ReturnStatus } from '../../shared/types.js';
@@ -705,13 +706,13 @@ export class BuybackRequestController {
         collectorStaffId !== '65e94b281b37f40192a54321';
 
       let resolvedEmployee: any = hasRealStaffId
-        ? await EmployeeModel.findById(collectorStaffId).select('_id fullName').lean()
+        ? await EmployeeModel.findById(collectorStaffId).select('_id fullName employeeCode email partnerAccessEnabled').lean()
         : null;
       if (!resolvedEmployee && rawName) {
         resolvedEmployee = await EmployeeModel.findOne({
           fullName: { $regex: `^\\s*${escapeRegex(rawName)}\\s*$`, $options: 'i' },
         })
-          .select('_id fullName')
+          .select('_id fullName employeeCode email partnerAccessEnabled')
           .lean();
       }
       const staffName = resolvedEmployee?.fullName || rawName;
@@ -746,6 +747,18 @@ export class BuybackRequestController {
         resourceId: request._id.toString(),
         diff: { collectorStaffName, scheduledDate },
       });
+
+      if (resolvedEmployee?.email) {
+        void NotificationService.emailPartner(
+          resolvedEmployee.email,
+          partnerAssignmentEmail(resolvedEmployee, request.toObject ? request.toObject() : request, {
+            scheduledDate: safeDate,
+            timeSlot: request.assignedCollector?.timeSlot,
+            notes: typeof notes === 'string' ? notes : undefined,
+            assignedBy: req.admin?.fullName,
+          })
+        );
+      }
 
       res.status(200).json({ success: true, message: 'Collection staff assigned successfully.', data: request });
     } catch (err) {

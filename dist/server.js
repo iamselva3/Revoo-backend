@@ -15,6 +15,8 @@ const appleModelsSeed_js_1 = require("./infrastructure/database/seeds/appleModel
 const phoneCatalogSeed_js_1 = require("./infrastructure/database/seeds/phoneCatalogSeed.js");
 const BuybackRequest_js_1 = require("./infrastructure/database/models/BuybackRequest.js");
 const Invoice_js_1 = require("./infrastructure/database/models/Invoice.js");
+const Employee_js_1 = require("./infrastructure/database/models/Employee.js");
+const DoorstepCheck_js_1 = require("./infrastructure/database/models/DoorstepCheck.js");
 async function bootstrap() {
     try {
         console.log('[REVOO Server] Initializing platform backend...');
@@ -56,6 +58,18 @@ async function bootstrap() {
                         inv.orderNumber = inv.orderNumber.replace(/^REV-/i, 'GENIE-');
                     }
                     await inv.save();
+                }
+                const legacyEmployees = await Employee_js_1.EmployeeModel.find({ employeeCode: { $regex: '^REV-', $options: 'i' } }).select('_id employeeCode');
+                for (const emp of legacyEmployees) {
+                    const nextCode = emp.employeeCode.replace(/^REV-/i, 'GENIE-');
+                    const exists = await Employee_js_1.EmployeeModel.exists({ employeeCode: nextCode, _id: { $ne: emp._id } });
+                    if (!exists) {
+                        await Employee_js_1.EmployeeModel.updateOne({ _id: emp._id }, { $set: { employeeCode: nextCode } });
+                    }
+                }
+                const legacyChecks = await DoorstepCheck_js_1.DoorstepCheckModel.find({ partnerCode: { $regex: '^REV-', $options: 'i' } }).select('_id partnerCode');
+                for (const chk of legacyChecks) {
+                    await DoorstepCheck_js_1.DoorstepCheckModel.updateOne({ _id: chk._id }, { $set: { partnerCode: chk.partnerCode.replace(/^REV-/i, 'GENIE-') } });
                 }
             }
             catch (migErr) {

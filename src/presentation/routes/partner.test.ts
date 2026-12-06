@@ -396,6 +396,107 @@ describe('Pickup partner app', () => {
       expect(await DoorstepCheckModel.countDocuments({ requestId })).toBe(2);
     });
 
+    test('assigning a collection emails the employee with booking details and partner check codes', async () => {
+      const created = await request(app)
+        .post('/api/v1/requests')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({
+          device: { brand: 'Apple', modelName: 'iPhone 15 Pro', modelId, variant: '256GB', variantId: variant256 },
+          modelId,
+          variantId: variant256,
+          conditions: customerAnswers,
+          pickupAddress: {
+            fullName: 'Selva Ganesh',
+            phone: '9845012345',
+            addressLine1: 'No. 42, North Mada Street',
+            city: 'Chennai',
+            state: 'Tamil Nadu',
+            pincode: '600040',
+          },
+        });
+      expect(created.status).toBe(201);
+      const newReqId = created.body.data._id;
+      const newReqNum = created.body.data.requestNumber;
+
+      const partnerSpy = jest.spyOn(NotificationService, 'emailPartner').mockResolvedValue(true);
+      const assignRes = await asAdmin(request(app).post(`/api/v1/requests/admin/${newReqId}/assign-collection`)).send({
+        collectorStaffId: employeeId,
+        collectorStaffName: 'Karthik R',
+        scheduledDate: '2026-11-27',
+        timeSlot: 'Morning (10 AM - 1 PM)',
+        notes: 'Check Face ID',
+      });
+      expect(assignRes.status).toBe(200);
+      expect(partnerSpy).toHaveBeenCalledTimes(1);
+      const [toEmail, payload] = partnerSpy.mock.calls[0];
+      expect(toEmail).toBe('karthik@genie.test');
+      expect(payload.subject).toContain(newReqNum);
+      expect(payload.fields).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ label: 'Partner check code', value: newReqNum }),
+          expect.objectContaining({ label: 'Partner ID', value: 'GP-101' }),
+          expect.objectContaining({ label: 'Customer name', value: 'Selva Ganesh' }),
+          expect.objectContaining({ label: 'Admin notes', value: 'Check Face ID' }),
+        ])
+      );
+      expect(payload.link?.url).toContain(`/partner?r=${encodeURIComponent(newReqNum)}`);
+      partnerSpy.mockRestore();
+    });
+
+    test('creating an employee emails the 6-digit PIN, lets admin view it anytime, and reset emails the new PIN', async () => {
+      const partnerSpy = jest.spyOn(NotificationService, 'emailPartner').mockResolvedValue(true);
+      const createRes = await asAdmin(request(app).post('/api/v1/employees')).send({
+        fullName: 'Meena Devi',
+        phone: '9884012345',
+        email: 'meena@genietn.in',
+        district: 'Madurai',
+      });
+      expect(createRes.status).toBe(201);
+      const createdEmp = createRes.body.data;
+      expect(createdEmp.employeeCode).toMatch(/^GENIE-TN-\d+$/);
+      expect(createdEmp.partnerAccessEnabled).toBe(true);
+      expect(createdEmp.partnerPin).toMatch(/^\d{6}$/);
+      expect(createdEmp.partnerPinHash).toBeUndefined();
+      expect(createdEmp.partnerPinEncrypted).toBeUndefined();
+      expect(partnerSpy).toHaveBeenCalledTimes(1);
+      expect(partnerSpy.mock.calls[0][0]).toBe('meena@genietn.in');
+      expect(partnerSpy.mock.calls[0][1].fields).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ label: '6-digit PIN', value: createdEmp.partnerPin }),
+          expect.objectContaining({ label: 'Partner ID', value: createdEmp.employeeCode }),
+        ])
+      );
+
+      // Admin can view the current passcode anytime in /employees without hashes/ciphertext leaking
+      const listRes = await asAdmin(request(app).get('/api/v1/employees?q=Meena'));
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data[0].partnerPin).toBe(createdEmp.partnerPin);
+      expect(JSON.stringify(listRes.body)).not.toContain('partnerPinEncrypted');
+
+      // Employee can log in with the auto-generated PIN
+      const loginOk = await request(app).post('/api/v1/partner/login').send({
+        phone: '9884012345',
+        pin: createdEmp.partnerPin,
+      });
+      expect(loginOk.status).toBe(200);
+
+      // Admin resets the passcode: emails new PIN and updates viewable PIN
+      const resetRes = await asAdmin(
+        request(app).put(`/api/v1/partner/admin/employees/${createdEmp._id}/access`)
+      ).send({ enabled: true, pin: '739205' });
+      expect(resetRes.status).toBe(200);
+      expect(resetRes.body.data.partnerPin).toBe('739205');
+      expect(partnerSpy).toHaveBeenCalledTimes(2);
+      expect(partnerSpy.mock.calls[1][1].subject).toContain('reset');
+      expect(partnerSpy.mock.calls[1][1].fields).toEqual(
+        expect.arrayContaining([expect.objectContaining({ label: '6-digit PIN', value: '739205' })])
+      );
+
+      const listAfterReset = await asAdmin(request(app).get('/api/v1/employees?q=Meena'));
+      expect(listAfterReset.body.data[0].partnerPin).toBe('739205');
+      partnerSpy.mockRestore();
+    });
+
     test('switching access off signs the partner out at once', async () => {
       await asAdmin(request(app).put(`/api/v1/partner/admin/employees/${employeeId}/access`)).send({ enabled: false });
       const res = await asPartner(request(app).get('/api/v1/partner/me'));

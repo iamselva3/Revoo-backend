@@ -10,6 +10,8 @@ import { seedAppleModelsArrangementIfNeeded } from './infrastructure/database/se
 import { runPhoneCatalogSeedIfNeeded } from './infrastructure/database/seeds/phoneCatalogSeed.js';
 import { BuybackRequestModel } from './infrastructure/database/models/BuybackRequest.js';
 import { InvoiceModel } from './infrastructure/database/models/Invoice.js';
+import { EmployeeModel } from './infrastructure/database/models/Employee.js';
+import { DoorstepCheckModel } from './infrastructure/database/models/DoorstepCheck.js';
 
 async function bootstrap() {
   try {
@@ -57,6 +59,21 @@ async function bootstrap() {
             inv.orderNumber = inv.orderNumber.replace(/^REV-/i, 'GENIE-');
           }
           await inv.save();
+        }
+        const legacyEmployees = await EmployeeModel.find({ employeeCode: { $regex: '^REV-', $options: 'i' } }).select('_id employeeCode');
+        for (const emp of legacyEmployees) {
+          const nextCode = emp.employeeCode.replace(/^REV-/i, 'GENIE-');
+          const exists = await EmployeeModel.exists({ employeeCode: nextCode, _id: { $ne: emp._id } });
+          if (!exists) {
+            await EmployeeModel.updateOne({ _id: emp._id }, { $set: { employeeCode: nextCode } });
+          }
+        }
+        const legacyChecks = await DoorstepCheckModel.find({ partnerCode: { $regex: '^REV-', $options: 'i' } }).select('_id partnerCode');
+        for (const chk of legacyChecks) {
+          await DoorstepCheckModel.updateOne(
+            { _id: chk._id },
+            { $set: { partnerCode: chk.partnerCode.replace(/^REV-/i, 'GENIE-') } }
+          );
         }
       } catch (migErr) {
         console.warn('[Genie Server] Prefix migration note:', migErr);

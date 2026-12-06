@@ -211,17 +211,29 @@ class NotificationService {
             return false;
         return NotificationService.sendTemplatedEmail(to.join(', '), alert, 'Admin');
     }
-    /**
-     * Emails a customer confirmation or finalized invoice receipt. Never throws; skips invalid/missing
-     * addresses and never runs during automated tests.
-     */
-    static async emailCustomer(to, mail) {
+    static async emailIfValid(to, mail, label, skipSyntheticRevoo = false) {
         if (typeof to !== 'string')
             return false;
         const clean = to.trim();
         if (!EMAIL_FORMAT.test(clean))
             return false;
-        return NotificationService.sendTemplatedEmail(clean, mail, 'Customer');
+        if (skipSyntheticRevoo && /@revoo\.com$/i.test(clean))
+            return false;
+        return NotificationService.sendTemplatedEmail(clean, mail, label);
+    }
+    /**
+     * Emails a customer confirmation or finalized invoice receipt. Never throws; skips invalid/missing
+     * addresses and never runs during automated tests.
+     */
+    static async emailCustomer(to, mail) {
+        return NotificationService.emailIfValid(to, mail, 'Customer');
+    }
+    /**
+     * Emails an assigned pickup partner with booking details and partner check codes. Never throws;
+     * skips missing, invalid, or legacy seeded @revoo.com placeholder emails.
+     */
+    static async emailPartner(to, mail) {
+        return NotificationService.emailIfValid(to, mail, 'Partner', true);
     }
     static async notify(options) {
         try {

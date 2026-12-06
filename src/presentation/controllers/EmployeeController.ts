@@ -1,8 +1,27 @@
 import { Request, Response, NextFunction } from 'express';
 import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
 import { createWithUniqueSequence } from '../../infrastructure/database/sequence.js';
+import { TokenService } from '../../infrastructure/security/tokenService.js';
+import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
+import { partnerCredentialsEmail } from '../../infrastructure/notifications/adminAlerts.js';
 import { AppError } from '../../shared/types.js';
 import { escapeRegex } from '../../shared/regex.js';
+
+const PIN_PATTERN = /^\d{6}$/;
+
+/** Strip secret hashes/ciphertext and expose decrypted 6-digit PIN only to authenticated admins. */
+export const serializeAdminEmployee = (doc: any, knownPin?: string) => {
+  const plain = typeof doc?.toObject === 'function' ? doc.toObject() : { ...(doc || {}) };
+  const partnerPin = knownPin ?? TokenService.decryptPartnerPin(plain.partnerPinEncrypted);
+  delete plain.partnerPinHash;
+  delete plain.partnerPinEncrypted;
+  delete plain.partnerFailedAttempts;
+  delete plain.partnerLockedUntil;
+  return {
+    ...plain,
+    partnerPin: partnerPin || null,
+  };
+};
 
 const UPDATABLE_EMPLOYEE_FIELDS = new Set([
   'fullName', 'phone', 'email', 'state', 'district', 'assignedPincodes',
@@ -43,6 +62,7 @@ export class EmployeeController {
       }
 
       const employees = await EmployeeModel.find(filter)
+        .select('+partnerPinEncrypted')
         .sort({ completedPickups: -1, rating: -1, createdAt: -1 })
         .limit(200);
 
@@ -59,7 +79,7 @@ export class EmployeeController {
           active: activeCount,
           districtsCovered: distinctDistricts.length,
         },
-        data: employees,
+        data: employees.map((emp) => serializeAdminEmployee(emp)),
       });
     } catch (err) {
       console.error('[EmployeeController] listEmployees error:', err);
@@ -170,6 +190,8 @@ export class EmployeeController {
         groupName,
         status = 'ACTIVE',
         vehicleType = 'BIKE',
+        pin,
+        partnerAccessEnabled,
       } = req.body;
 
       if (
@@ -183,19 +205,30 @@ export class EmployeeController {
         return res.status(400).json({ success: false, message: 'Email must be a string' });
       }
 
+      const rawPin = pin === undefined || pin === null ? '' : String(pin).trim();
+      if (rawPin && !PIN_PATTERN.test(rawPin)) {
+        return res.status(400).json({ success: false, message: 'The PIN must be 6 digits.' });
+      }
+      const accessEnabled = partnerAccessEnabled !== false;
+      const effectivePin = rawPin || TokenService.generateOtp(6);
+      const [partnerPinHash, partnerPinEncrypted] = [
+        await TokenService.hashPassword(effectivePin),
+        TokenService.encryptPartnerPin(effectivePin),
+      ];
+
       const cleanName = fullName.trim();
       const { doc: newEmp } = await createWithUniqueSequence<any>({
         model: EmployeeModel,
         field: 'employeeCode',
         counterKey: 'employee-code',
-        formatNumber: (seq) => `REV-TN-${String(seq).padStart(3, '0')}`,
-        extractPattern: /^REV-TN-(\d+)$/i,
+        formatNumber: (seq) => `GENIE-TN-${String(seq).padStart(3, '0')}`,
+        extractPattern: /^(?:GENIE|REV)-TN-(\d+)$/i,
         defaultFloor: 0,
         buildDoc: (generatedCode) => ({
           fullName: cleanName,
           employeeCode: generatedCode,
           phone: phone.trim(),
-          email: (email && email.trim()) || `${cleanName.toLowerCase().replace(/\s+/g, '.')}@revoo.com`,
+          email: (email && email.trim()) || '',
           state,
           district: district.trim(),
           assignedPincodes: Array.isArray(assignedPincodes)
@@ -209,10 +242,24 @@ export class EmployeeController {
           vehicleType,
           completedPickups: 0,
           rating: 5.0,
+          partnerAccessEnabled: accessEnabled,
+          partnerPinHash,
+          partnerPinEncrypted,
         }),
       });
 
-      return res.status(201).json({ success: true, message: 'Pickup partner created successfully', data: newEmp });
+      if (accessEnabled && newEmp.email) {
+        void NotificationService.emailPartner(
+          newEmp.email,
+          partnerCredentialsEmail(newEmp, effectivePin, { isReset: false })
+        );
+      }
+
+      return res.status(201).json({
+        success: true,
+        message: 'Pickup partner created successfully',
+        data: serializeAdminEmployee(newEmp, effectivePin),
+      });
     } catch (err: any) {
       console.error('[EmployeeController] createEmployee error:', err);
       return next(err);
@@ -242,12 +289,14 @@ export class EmployeeController {
         updates.assignedPincodes = updates.assignedPincodes.split(',').map((p: string) => p.trim()).filter(Boolean);
       }
 
-      const updated = await EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true });
+      const updated = await EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true }).select(
+        '+partnerPinEncrypted'
+      );
       if (!updated) {
         return res.status(404).json({ success: false, message: 'Employee not found' });
       }
 
-      return res.status(200).json({ success: true, message: 'Employee updated successfully', data: updated });
+      return res.status(200).json({ success: true, message: 'Employee updated successfully', data: serializeAdminEmployee(updated) });
     } catch (err: any) {
       console.error('[EmployeeController] updateEmployee error:', err);
       return next(err);

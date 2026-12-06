@@ -17,6 +17,7 @@ export interface IEmployeeDocument extends Document {
   /** Partner app (genietn.in/partner): sign in with the phone number and a PIN the admin sets. */
   partnerAccessEnabled?: boolean;
   partnerPinHash?: string;
+  partnerPinEncrypted?: string;
   partnerFailedAttempts?: number;
   partnerLockedUntil?: Date;
   partnerLastLoginAt?: Date;
@@ -29,7 +30,7 @@ const EmployeeSchema = new Schema<IEmployeeDocument>(
     fullName: { type: String, required: true, trim: true },
     employeeCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
     phone: { type: String, required: true, trim: true },
-    email: { type: String, required: true, lowercase: true, trim: true },
+    email: { type: String, default: '', lowercase: true, trim: true },
     state: { type: String, required: true, default: 'Tamil Nadu', trim: true },
     district: { type: String, required: true, trim: true, index: true },
     assignedPincodes: [{ type: String, trim: true, index: true }],
@@ -54,6 +55,7 @@ const EmployeeSchema = new Schema<IEmployeeDocument>(
     rating: { type: Number, default: 4.8 },
     partnerAccessEnabled: { type: Boolean, default: false },
     partnerPinHash: { type: String, select: false },
+    partnerPinEncrypted: { type: String, select: false },
     partnerFailedAttempts: { type: Number, default: 0, select: false },
     partnerLockedUntil: { type: Date, select: false },
     partnerLastLoginAt: { type: Date },

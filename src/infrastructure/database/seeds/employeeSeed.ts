@@ -4,7 +4,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Virudhunagar (including Srivilliputhur, Sivakasi, Rajapalayam, Virudhunagar, Aruppukottai, Sattur)
   {
     fullName: 'M. Senthil Murugan',
-    employeeCode: 'REV-TN-001',
+    employeeCode: 'GENIE-TN-001',
     phone: '+91 94431 82710',
     email: 'senthil.murugan@revoo.com',
     state: 'Tamil Nadu',
@@ -19,7 +19,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'K. Balasubramanian',
-    employeeCode: 'REV-TN-002',
+    employeeCode: 'GENIE-TN-002',
     phone: '+91 94862 10934',
     email: 'bala.subramanian@revoo.com',
     state: 'Tamil Nadu',
@@ -34,7 +34,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'R. Vignesh Kumar',
-    employeeCode: 'REV-TN-003',
+    employeeCode: 'GENIE-TN-003',
     phone: '+91 98421 77312',
     email: 'vignesh.kumar@revoo.com',
     state: 'Tamil Nadu',
@@ -49,7 +49,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'P. Anand Raj',
-    employeeCode: 'REV-TN-004',
+    employeeCode: 'GENIE-TN-004',
     phone: '+91 97890 23411',
     email: 'anand.raj@revoo.com',
     state: 'Tamil Nadu',
@@ -64,7 +64,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'S. Karthik Raja',
-    employeeCode: 'REV-TN-005',
+    employeeCode: 'GENIE-TN-005',
     phone: '+91 98433 11299',
     email: 'karthik.raja@revoo.com',
     state: 'Tamil Nadu',
@@ -81,7 +81,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Chennai (Central, North, South, OMR, Tambaram)
   {
     fullName: 'A. Dinesh Karthik',
-    employeeCode: 'REV-TN-006',
+    employeeCode: 'GENIE-TN-006',
     phone: '+91 98401 23456',
     email: 'dinesh.karthik@revoo.com',
     state: 'Tamil Nadu',
@@ -96,7 +96,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'V. Rajesh Kannan',
-    employeeCode: 'REV-TN-007',
+    employeeCode: 'GENIE-TN-007',
     phone: '+91 98402 34567',
     email: 'rajesh.kannan@revoo.com',
     state: 'Tamil Nadu',
@@ -111,7 +111,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'T. Saravanan',
-    employeeCode: 'REV-TN-008',
+    employeeCode: 'GENIE-TN-008',
     phone: '+91 98403 45678',
     email: 'saravanan.t@revoo.com',
     state: 'Tamil Nadu',
@@ -126,7 +126,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'K. Manikandan',
-    employeeCode: 'REV-TN-009',
+    employeeCode: 'GENIE-TN-009',
     phone: '+91 98404 56789',
     email: 'manikandan.k@revoo.com',
     state: 'Tamil Nadu',
@@ -143,7 +143,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Coimbatore (City, Pollachi, Mettupalayam, Sulur)
   {
     fullName: 'R. Gokulnath',
-    employeeCode: 'REV-TN-010',
+    employeeCode: 'GENIE-TN-010',
     phone: '+91 98422 12345',
     email: 'gokulnath.r@revoo.com',
     state: 'Tamil Nadu',
@@ -158,7 +158,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'S. Pravin Kumar',
-    employeeCode: 'REV-TN-011',
+    employeeCode: 'GENIE-TN-011',
     phone: '+91 98423 23456',
     email: 'pravin.kumar@revoo.com',
     state: 'Tamil Nadu',
@@ -173,7 +173,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'M. Vijayakumar',
-    employeeCode: 'REV-TN-012',
+    employeeCode: 'GENIE-TN-012',
     phone: '+91 98424 34567',
     email: 'vijayakumar.m@revoo.com',
     state: 'Tamil Nadu',
@@ -188,7 +188,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'C. Boopathi',
-    employeeCode: 'REV-TN-013',
+    employeeCode: 'GENIE-TN-013',
     phone: '+91 98425 45678',
     email: 'boopathi.c@revoo.com',
     state: 'Tamil Nadu',
@@ -205,7 +205,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Madurai (City, Thirumangalam, Melur, Usilampatti)
   {
     fullName: 'G. Meenakshi Sundaram',
-    employeeCode: 'REV-TN-014',
+    employeeCode: 'GENIE-TN-014',
     phone: '+91 98430 56789',
     email: 'sundaram.g@revoo.com',
     state: 'Tamil Nadu',
@@ -220,7 +220,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'T. Pandiarajan',
-    employeeCode: 'REV-TN-015',
+    employeeCode: 'GENIE-TN-015',
     phone: '+91 98431 67890',
     email: 'pandiarajan.t@revoo.com',
     state: 'Tamil Nadu',
@@ -235,7 +235,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'N. Muthuraman',
-    employeeCode: 'REV-TN-016',
+    employeeCode: 'GENIE-TN-016',
     phone: '+91 98432 78901',
     email: 'muthuraman.n@revoo.com',
     state: 'Tamil Nadu',
@@ -252,7 +252,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Tiruchirappalli (Trichy, Srirangam, Thuvakudi, Manapparai)
   {
     fullName: 'K. Sivakumar',
-    employeeCode: 'REV-TN-017',
+    employeeCode: 'GENIE-TN-017',
     phone: '+91 94432 11223',
     email: 'sivakumar.trichy@revoo.com',
     state: 'Tamil Nadu',
@@ -267,7 +267,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'J. Ronald Wilson',
-    employeeCode: 'REV-TN-018',
+    employeeCode: 'GENIE-TN-018',
     phone: '+91 94433 22334',
     email: 'ronald.wilson@revoo.com',
     state: 'Tamil Nadu',
@@ -284,7 +284,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Salem (City, Attur, Mettur, Sankari)
   {
     fullName: 'D. Prakash Chandran',
-    employeeCode: 'REV-TN-019',
+    employeeCode: 'GENIE-TN-019',
     phone: '+91 98426 33445',
     email: 'prakash.chandran@revoo.com',
     state: 'Tamil Nadu',
@@ -299,7 +299,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'M. Elango',
-    employeeCode: 'REV-TN-020',
+    employeeCode: 'GENIE-TN-020',
     phone: '+91 98427 44556',
     email: 'elango.m@revoo.com',
     state: 'Tamil Nadu',
@@ -316,7 +316,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Tirunelveli (Palayamkottai, Ambasamudram, Valliyur)
   {
     fullName: 'S. Nellaiyappan',
-    employeeCode: 'REV-TN-021',
+    employeeCode: 'GENIE-TN-021',
     phone: '+91 94434 55667',
     email: 'nellaiyappan.s@revoo.com',
     state: 'Tamil Nadu',
@@ -331,7 +331,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'E. Sudalai Madan',
-    employeeCode: 'REV-TN-022',
+    employeeCode: 'GENIE-TN-022',
     phone: '+91 94435 66778',
     email: 'sudalaimadan.e@revoo.com',
     state: 'Tamil Nadu',
@@ -348,7 +348,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Tenkasi (Tenkasi, Sankarankovil, Kadayanallur, Puliyankudi)
   {
     fullName: 'K. Kutralam Ramesh',
-    employeeCode: 'REV-TN-023',
+    employeeCode: 'GENIE-TN-023',
     phone: '+91 98428 77889',
     email: 'kutralam.ramesh@revoo.com',
     state: 'Tamil Nadu',
@@ -363,7 +363,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'M. Gomathinayagam',
-    employeeCode: 'REV-TN-024',
+    employeeCode: 'GENIE-TN-024',
     phone: '+91 98429 88990',
     email: 'gomathinayagam.m@revoo.com',
     state: 'Tamil Nadu',
@@ -380,7 +380,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Thoothukudi (Tuticorin, Kovilpatti, Tiruchendur)
   {
     fullName: 'P. Antony Cruz',
-    employeeCode: 'REV-TN-025',
+    employeeCode: 'GENIE-TN-025',
     phone: '+91 94436 99001',
     email: 'antony.cruz@revoo.com',
     state: 'Tamil Nadu',
@@ -395,7 +395,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'R. Subbiah Pandian',
-    employeeCode: 'REV-TN-026',
+    employeeCode: 'GENIE-TN-026',
     phone: '+91 94437 10112',
     email: 'subbiah.pandian@revoo.com',
     state: 'Tamil Nadu',
@@ -412,7 +412,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Tiruppur (Tiruppur, Avinashi, Palladam, Dharapuram, Udumalpet)
   {
     fullName: 'B. Sivasankaran',
-    employeeCode: 'REV-TN-027',
+    employeeCode: 'GENIE-TN-027',
     phone: '+91 98433 21234',
     email: 'sivasankaran.b@revoo.com',
     state: 'Tamil Nadu',
@@ -427,7 +427,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'V. Jayaprakash',
-    employeeCode: 'REV-TN-028',
+    employeeCode: 'GENIE-TN-028',
     phone: '+91 98434 32345',
     email: 'jayaprakash.v@revoo.com',
     state: 'Tamil Nadu',
@@ -444,7 +444,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Erode (Erode, Bhavani, Gobichettipalayam, Sathyamangalam, Perundurai)
   {
     fullName: 'N. Loganathan',
-    employeeCode: 'REV-TN-029',
+    employeeCode: 'GENIE-TN-029',
     phone: '+91 98421 43456',
     email: 'loganathan.n@revoo.com',
     state: 'Tamil Nadu',
@@ -459,7 +459,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'M. Soundarrajan',
-    employeeCode: 'REV-TN-030',
+    employeeCode: 'GENIE-TN-030',
     phone: '+91 98422 54567',
     email: 'soundarrajan.m@revoo.com',
     state: 'Tamil Nadu',
@@ -476,7 +476,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Theni (Theni, Bodinayakanur, Cumbum, Periyakulam)
   {
     fullName: 'K. Surulivel',
-    employeeCode: 'REV-TN-031',
+    employeeCode: 'GENIE-TN-031',
     phone: '+91 98435 65678',
     email: 'surulivel.k@revoo.com',
     state: 'Tamil Nadu',
@@ -493,7 +493,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Dindigul (Dindigul, Palani, Oddanchatram, Kodaikanal)
   {
     fullName: 'A. Thangavel',
-    employeeCode: 'REV-TN-032',
+    employeeCode: 'GENIE-TN-032',
     phone: '+91 94438 76789',
     email: 'thangavel.a@revoo.com',
     state: 'Tamil Nadu',
@@ -510,7 +510,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Kanyakumari (Nagercoil, Kanyakumari, Marthandam, Colachel)
   {
     fullName: 'C. Justin Paul',
-    employeeCode: 'REV-TN-033',
+    employeeCode: 'GENIE-TN-033',
     phone: '+91 94863 87890',
     email: 'justin.paul@revoo.com',
     state: 'Tamil Nadu',
@@ -527,7 +527,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Thanjavur (Thanjavur, Kumbakonam, Pattukkottai)
   {
     fullName: 'R. Chidambaranathan',
-    employeeCode: 'REV-TN-034',
+    employeeCode: 'GENIE-TN-034',
     phone: '+91 94439 98901',
     email: 'chidambaranathan.r@revoo.com',
     state: 'Tamil Nadu',
@@ -544,7 +544,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Cuddalore (Cuddalore, Chidambaram, Neyveli, Vriddhachalam, Panruti)
   {
     fullName: 'S. Ramamoorthy',
-    employeeCode: 'REV-TN-035',
+    employeeCode: 'GENIE-TN-035',
     phone: '+91 94420 12340',
     email: 'ramamoorthy.s@revoo.com',
     state: 'Tamil Nadu',
@@ -561,7 +561,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Dharmapuri & Krishnagiri & Hosur
   {
     fullName: 'V. Munusamy',
-    employeeCode: 'REV-TN-036',
+    employeeCode: 'GENIE-TN-036',
     phone: '+91 94421 23451',
     email: 'munusamy.v@revoo.com',
     state: 'Tamil Nadu',
@@ -576,7 +576,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'S. Syed Ibrahim',
-    employeeCode: 'REV-TN-037',
+    employeeCode: 'GENIE-TN-037',
     phone: '+91 94422 34562',
     email: 'syed.ibrahim@revoo.com',
     state: 'Tamil Nadu',
@@ -593,7 +593,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Vellore, Ranipet & Tirupattur
   {
     fullName: 'M. Damodaran',
-    employeeCode: 'REV-TN-038',
+    employeeCode: 'GENIE-TN-038',
     phone: '+91 94423 45673',
     email: 'damodaran.m@revoo.com',
     state: 'Tamil Nadu',
@@ -608,7 +608,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'G. Arumugam',
-    employeeCode: 'REV-TN-039',
+    employeeCode: 'GENIE-TN-039',
     phone: '+91 94424 56784',
     email: 'arumugam.g@revoo.com',
     state: 'Tamil Nadu',
@@ -623,7 +623,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'K. Parthasarathy',
-    employeeCode: 'REV-TN-040',
+    employeeCode: 'GENIE-TN-040',
     phone: '+91 94425 67895',
     email: 'parthasarathy.k@revoo.com',
     state: 'Tamil Nadu',
@@ -640,7 +640,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Kanchipuram, Chengalpattu & Tiruvallur
   {
     fullName: 'T. Srinivasan',
-    employeeCode: 'REV-TN-041',
+    employeeCode: 'GENIE-TN-041',
     phone: '+91 98405 78901',
     email: 'srinivasan.t@revoo.com',
     state: 'Tamil Nadu',
@@ -655,7 +655,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'E. Hariharan',
-    employeeCode: 'REV-TN-042',
+    employeeCode: 'GENIE-TN-042',
     phone: '+91 98406 89012',
     email: 'hariharan.e@revoo.com',
     state: 'Tamil Nadu',
@@ -670,7 +670,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'R. Balamurugan',
-    employeeCode: 'REV-TN-043',
+    employeeCode: 'GENIE-TN-043',
     phone: '+91 98407 90123',
     email: 'balamurugan.r@revoo.com',
     state: 'Tamil Nadu',
@@ -687,7 +687,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Tiruvannamalai & Villupuram & Kallakurichi
   {
     fullName: 'S. Annamalai',
-    employeeCode: 'REV-TN-044',
+    employeeCode: 'GENIE-TN-044',
     phone: '+91 94426 01234',
     email: 'annamalai.s@revoo.com',
     state: 'Tamil Nadu',
@@ -702,7 +702,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'M. Govindaraj',
-    employeeCode: 'REV-TN-045',
+    employeeCode: 'GENIE-TN-045',
     phone: '+91 94427 12345',
     email: 'govindaraj.m@revoo.com',
     state: 'Tamil Nadu',
@@ -717,7 +717,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'P. Velmurugan',
-    employeeCode: 'REV-TN-046',
+    employeeCode: 'GENIE-TN-046',
     phone: '+91 94428 23456',
     email: 'velmurugan.p@revoo.com',
     state: 'Tamil Nadu',
@@ -734,7 +734,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Namakkal, Karur & Nilgiris
   {
     fullName: 'K. Sadasivam',
-    employeeCode: 'REV-TN-047',
+    employeeCode: 'GENIE-TN-047',
     phone: '+91 98428 34567',
     email: 'sadasivam.k@revoo.com',
     state: 'Tamil Nadu',
@@ -749,7 +749,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'R. Chelladurai',
-    employeeCode: 'REV-TN-048',
+    employeeCode: 'GENIE-TN-048',
     phone: '+91 98429 45678',
     email: 'chelladurai.r@revoo.com',
     state: 'Tamil Nadu',
@@ -764,7 +764,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'H. George Thomas',
-    employeeCode: 'REV-TN-049',
+    employeeCode: 'GENIE-TN-049',
     phone: '+91 94864 56789',
     email: 'george.thomas@revoo.com',
     state: 'Tamil Nadu',
@@ -781,7 +781,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Ramanathapuram, Sivaganga & Pudukkottai
   {
     fullName: 'A. Sethupathi',
-    employeeCode: 'REV-TN-050',
+    employeeCode: 'GENIE-TN-050',
     phone: '+91 94430 67890',
     email: 'sethupathi.a@revoo.com',
     state: 'Tamil Nadu',
@@ -796,7 +796,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'C. Meenakshi Nathan',
-    employeeCode: 'REV-TN-051',
+    employeeCode: 'GENIE-TN-051',
     phone: '+91 94431 78901',
     email: 'meenakshinathan.c@revoo.com',
     state: 'Tamil Nadu',
@@ -811,7 +811,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'P. Alagappan',
-    employeeCode: 'REV-TN-052',
+    employeeCode: 'GENIE-TN-052',
     phone: '+91 94432 89012',
     email: 'alagappan.p@revoo.com',
     state: 'Tamil Nadu',
@@ -828,7 +828,7 @@ export const TN_38_DISTRICTS_STAFF = [
   // Nagapattinam, Mayiladuthurai, Tiruvarur, Ariyalur, Perambalur
   {
     fullName: 'V. Singaravelan',
-    employeeCode: 'REV-TN-053',
+    employeeCode: 'GENIE-TN-053',
     phone: '+91 94433 90123',
     email: 'singaravelan.v@revoo.com',
     state: 'Tamil Nadu',
@@ -843,7 +843,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'T. Natarajan',
-    employeeCode: 'REV-TN-054',
+    employeeCode: 'GENIE-TN-054',
     phone: '+91 94434 01234',
     email: 'natarajan.t@revoo.com',
     state: 'Tamil Nadu',
@@ -858,7 +858,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'K. Thiagarajan',
-    employeeCode: 'REV-TN-055',
+    employeeCode: 'GENIE-TN-055',
     phone: '+91 94435 12345',
     email: 'thiagarajan.k@revoo.com',
     state: 'Tamil Nadu',
@@ -873,7 +873,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'M. Sivaraman',
-    employeeCode: 'REV-TN-056',
+    employeeCode: 'GENIE-TN-056',
     phone: '+91 94436 23456',
     email: 'sivaraman.m@revoo.com',
     state: 'Tamil Nadu',
@@ -888,7 +888,7 @@ export const TN_38_DISTRICTS_STAFF = [
   },
   {
     fullName: 'J. Dhanasekar',
-    employeeCode: 'REV-TN-057',
+    employeeCode: 'GENIE-TN-057',
     phone: '+91 94437 34567',
     email: 'dhanasekar.j@revoo.com',
     state: 'Tamil Nadu',
@@ -922,7 +922,7 @@ export function getHundredTamilNaduEmployees() {
     const fn = firstNames[(counter * 7) % firstNames.length];
     const ln = lastNames[(counter * 11) % lastNames.length];
     const dist = allDistricts[(counter * 13) % allDistricts.length];
-    const code = `REV-TN-${String(counter).padStart(3, '0')}`;
+    const code = `GENIE-TN-${String(counter).padStart(3, '0')}`;
     const phone = `+91 9${String(400000000 + counter * 38291).slice(0, 9)}`;
 
     // Pincode generator based on district

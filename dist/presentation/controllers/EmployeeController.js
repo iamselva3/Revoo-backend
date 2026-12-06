@@ -1,10 +1,28 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.EmployeeController = void 0;
+exports.EmployeeController = exports.serializeAdminEmployee = void 0;
 const Employee_js_1 = require("../../infrastructure/database/models/Employee.js");
 const sequence_js_1 = require("../../infrastructure/database/sequence.js");
+const tokenService_js_1 = require("../../infrastructure/security/tokenService.js");
+const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
+const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts.js");
 const types_js_1 = require("../../shared/types.js");
 const regex_js_1 = require("../../shared/regex.js");
+const PIN_PATTERN = /^\d{6}$/;
+/** Strip secret hashes/ciphertext and expose decrypted 6-digit PIN only to authenticated admins. */
+const serializeAdminEmployee = (doc, knownPin) => {
+    const plain = typeof doc?.toObject === 'function' ? doc.toObject() : { ...(doc || {}) };
+    const partnerPin = knownPin ?? tokenService_js_1.TokenService.decryptPartnerPin(plain.partnerPinEncrypted);
+    delete plain.partnerPinHash;
+    delete plain.partnerPinEncrypted;
+    delete plain.partnerFailedAttempts;
+    delete plain.partnerLockedUntil;
+    return {
+        ...plain,
+        partnerPin: partnerPin || null,
+    };
+};
+exports.serializeAdminEmployee = serializeAdminEmployee;
 const UPDATABLE_EMPLOYEE_FIELDS = new Set([
     'fullName', 'phone', 'email', 'state', 'district', 'assignedPincodes',
     'role', 'groupName', 'status', 'vehicleType',
@@ -40,6 +58,7 @@ class EmployeeController {
                 ];
             }
             const employees = await Employee_js_1.EmployeeModel.find(filter)
+                .select('+partnerPinEncrypted')
                 .sort({ completedPickups: -1, rating: -1, createdAt: -1 })
                 .limit(200);
             // District statistics
@@ -54,7 +73,7 @@ class EmployeeController {
                     active: activeCount,
                     districtsCovered: distinctDistricts.length,
                 },
-                data: employees,
+                data: employees.map((emp) => (0, exports.serializeAdminEmployee)(emp)),
             });
         }
         catch (err) {
@@ -146,7 +165,7 @@ class EmployeeController {
      */
     static async createEmployee(req, res, next) {
         try {
-            const { fullName, phone, email, district, state = 'Tamil Nadu', assignedPincodes = [], role = 'PICKUP_PARTNER', groupName, status = 'ACTIVE', vehicleType = 'BIKE', } = req.body;
+            const { fullName, phone, email, district, state = 'Tamil Nadu', assignedPincodes = [], role = 'PICKUP_PARTNER', groupName, status = 'ACTIVE', vehicleType = 'BIKE', pin, partnerAccessEnabled, } = req.body;
             if (typeof fullName !== 'string' || !fullName.trim() ||
                 typeof phone !== 'string' || !phone.trim() ||
                 typeof district !== 'string' || !district.trim()) {
@@ -155,19 +174,29 @@ class EmployeeController {
             if (email !== undefined && typeof email !== 'string') {
                 return res.status(400).json({ success: false, message: 'Email must be a string' });
             }
+            const rawPin = pin === undefined || pin === null ? '' : String(pin).trim();
+            if (rawPin && !PIN_PATTERN.test(rawPin)) {
+                return res.status(400).json({ success: false, message: 'The PIN must be 6 digits.' });
+            }
+            const accessEnabled = partnerAccessEnabled !== false;
+            const effectivePin = rawPin || tokenService_js_1.TokenService.generateOtp(6);
+            const [partnerPinHash, partnerPinEncrypted] = [
+                await tokenService_js_1.TokenService.hashPassword(effectivePin),
+                tokenService_js_1.TokenService.encryptPartnerPin(effectivePin),
+            ];
             const cleanName = fullName.trim();
             const { doc: newEmp } = await (0, sequence_js_1.createWithUniqueSequence)({
                 model: Employee_js_1.EmployeeModel,
                 field: 'employeeCode',
                 counterKey: 'employee-code',
-                formatNumber: (seq) => `REV-TN-${String(seq).padStart(3, '0')}`,
-                extractPattern: /^REV-TN-(\d+)$/i,
+                formatNumber: (seq) => `GENIE-TN-${String(seq).padStart(3, '0')}`,
+                extractPattern: /^(?:GENIE|REV)-TN-(\d+)$/i,
                 defaultFloor: 0,
                 buildDoc: (generatedCode) => ({
                     fullName: cleanName,
                     employeeCode: generatedCode,
                     phone: phone.trim(),
-                    email: (email && email.trim()) || `${cleanName.toLowerCase().replace(/\s+/g, '.')}@revoo.com`,
+                    email: (email && email.trim()) || '',
                     state,
                     district: district.trim(),
                     assignedPincodes: Array.isArray(assignedPincodes)
@@ -181,9 +210,19 @@ class EmployeeController {
                     vehicleType,
                     completedPickups: 0,
                     rating: 5.0,
+                    partnerAccessEnabled: accessEnabled,
+                    partnerPinHash,
+                    partnerPinEncrypted,
                 }),
             });
-            return res.status(201).json({ success: true, message: 'Pickup partner created successfully', data: newEmp });
+            if (accessEnabled && newEmp.email) {
+                void NotificationService_js_1.NotificationService.emailPartner(newEmp.email, (0, adminAlerts_js_1.partnerCredentialsEmail)(newEmp, effectivePin, { isReset: false }));
+            }
+            return res.status(201).json({
+                success: true,
+                message: 'Pickup partner created successfully',
+                data: (0, exports.serializeAdminEmployee)(newEmp, effectivePin),
+            });
         }
         catch (err) {
             console.error('[EmployeeController] createEmployee error:', err);
@@ -210,11 +249,11 @@ class EmployeeController {
             if (updates.assignedPincodes && typeof updates.assignedPincodes === 'string') {
                 updates.assignedPincodes = updates.assignedPincodes.split(',').map((p) => p.trim()).filter(Boolean);
             }
-            const updated = await Employee_js_1.EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true });
+            const updated = await Employee_js_1.EmployeeModel.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true }).select('+partnerPinEncrypted');
             if (!updated) {
                 return res.status(404).json({ success: false, message: 'Employee not found' });
             }
-            return res.status(200).json({ success: true, message: 'Employee updated successfully', data: updated });
+            return res.status(200).json({ success: true, message: 'Employee updated successfully', data: (0, exports.serializeAdminEmployee)(updated) });
         }
         catch (err) {
             console.error('[EmployeeController] updateEmployee error:', err);
