@@ -16,12 +16,16 @@ import { normalizeIndianMobile, phoneLookupCandidates } from '../../shared/conta
 import { escapeRegex } from '../../shared/regex.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import {
+  customerCollectedInvoiceEmail,
+  customerDoorstepInvoiceEmail,
   customerPickupConfirmationEmail,
   customerPayoutInvoiceEmail,
   newPickupRequestAlert,
   partnerAssignmentEmail,
   payoutCompletedAdminAlert,
+  saleInvoiceNumber,
 } from '../../infrastructure/notifications/adminAlerts.js';
+import { DoorstepCheckModel } from '../../infrastructure/database/models/DoorstepCheck.js';
 import { AppError, RequestStatus, FinalOfferStatus, PaymentMethod, PaymentStatus, ReturnStatus } from '../../shared/types.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
@@ -44,6 +48,7 @@ const COLLECTION_UPDATE_TARGETS = new Set<RequestStatus>([
   RequestStatus.UNDER_REVIEW,
   RequestStatus.COLLECTION_SCHEDULED,
   RequestStatus.ASSIGNED_FOR_COLLECTION,
+  RequestStatus.RECEIVED_BY_PARTNER,
   RequestStatus.COLLECTED,
   RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
   RequestStatus.UNDER_INSPECTION,
@@ -65,6 +70,7 @@ const INSPECTION_ALLOWED_FROM = new Set<RequestStatus>([
   RequestStatus.UNDER_REVIEW,
   RequestStatus.COLLECTION_SCHEDULED,
   RequestStatus.ASSIGNED_FOR_COLLECTION,
+  RequestStatus.RECEIVED_BY_PARTNER,
   RequestStatus.COLLECTED,
   RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
   RequestStatus.UNDER_INSPECTION,
@@ -787,6 +793,7 @@ export class BuybackRequestController {
         return next(new AppError(`Cannot update collection status of a closed request (${request.status}).`, 400));
       }
 
+      const previousStatus = request.status;
       request.status = status;
       request.timeline.push({
         status,
@@ -796,7 +803,53 @@ export class BuybackRequestController {
       });
       await request.save();
 
-      res.status(200).json({ success: true, message: 'Collection status updated.', data: request });
+      // When Admin verifies & marks the request as Collected, email the finalized invoice to the customer
+      let invoiceNumber: string | undefined;
+      let invoiceSentTo: string | null = null;
+      if (status === RequestStatus.COLLECTED && previousStatus !== RequestStatus.COLLECTED) {
+        const reqObj = request.toObject ? request.toObject() : request;
+        if (reqObj.requestNumber && /^REV-/i.test(reqObj.requestNumber)) {
+          reqObj.requestNumber = reqObj.requestNumber.replace(/^REV-/i, 'GENIE-');
+        }
+        let customerEmail = reqObj.customerDetails?.email;
+        if (!customerEmail && reqObj.userId) {
+          const owner = await UserModel.findById(reqObj.userId).select('email').lean();
+          customerEmail = owner?.email;
+        }
+        const enrichedReq = customerEmail && !reqObj.customerDetails?.email
+          ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
+          : reqObj;
+
+        const latestAgreedCheck = await DoorstepCheckModel.findOne({
+          requestId: request._id,
+          outcome: 'AGREED',
+        })
+          .sort({ createdAt: -1 })
+          .lean();
+
+        invoiceNumber = saleInvoiceNumber(reqObj.requestNumber);
+        const invoiceMail = latestAgreedCheck
+          ? customerDoorstepInvoiceEmail(latestAgreedCheck, enrichedReq)
+          : customerCollectedInvoiceEmail(enrichedReq);
+
+        if (customerEmail) {
+          invoiceSentTo = customerEmail;
+          void NotificationService.emailCustomer(customerEmail, invoiceMail);
+        }
+        void NotificationService.emailAdmins({
+          ...invoiceMail,
+          greeting: 'Hello Genie Team,',
+          intro: `Admin (${req.admin?.fullName || 'Admin'}) verified & marked ${reqObj.requestNumber} as Collected.${customerEmail ? ` Customer invoice sent to ${customerEmail}.` : ''}`,
+          link: reqObj._id ? { label: 'Open request in admin', url: `${config.adminAlerts.adminUrl}/requests/${reqObj._id}` } : undefined,
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Collection status updated.',
+        data: request,
+        ...(invoiceNumber ? { invoiceNumber, invoiceSentTo } : {}),
+      });
     } catch (err) {
       next(err);
     }

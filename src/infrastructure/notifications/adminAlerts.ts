@@ -172,7 +172,7 @@ const changeLines = (check: any): string | undefined =>
         .join('\n')
     : undefined;
 
-const saleInvoiceNumber = (requestNumber?: string) => {
+export const saleInvoiceNumber = (requestNumber?: string) => {
   const clean = String(requestNumber || '').replace(/^(GENIE|REV)-/i, '');
   return clean ? `GENIE-INV-${clean}` : 'GENIE-INV';
 };
@@ -310,15 +310,15 @@ export const doorstepCheckAlert = (check: any, r: any): AdminAlert => {
   };
 };
 
-/** Invoice email sent to the Genie team when a partner finalizes a purchase at the door. */
+/** Invoice / deal-closed alert sent to the Genie team when a partner closes the deal at the door. */
 export const doorstepFinalizedInvoiceAdminAlert = (check: any, r: any): AdminAlert => {
   const device = deviceName(check.device?.brandName, check.device?.modelName);
   const invoiceNo = saleInvoiceNumber(check.requestNumber);
   const diff = Number(check.difference) || 0;
   const priceNote = diff === 0 ? 'Unchanged' : diff < 0 ? `Reduced by ${rupees(-diff)}` : `Raised by ${rupees(diff)}`;
   return {
-    subject: `Finalized invoice ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
-    intro: 'A pickup partner has finalized the sale amount with the customer at the doorstep. Full inspection, reduction & invoice details below.',
+    subject: `Deal closed by partner ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
+    intro: 'A pickup partner has closed the deal at the doorstep (status: Received by Partner). Verify and mark as Collected in Admin to send the final invoice to the customer.',
     replyTo: r?.customerDetails?.email || undefined,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
@@ -345,7 +345,36 @@ export const doorstepFinalizedInvoiceAdminAlert = (check: any, r: any): AdminAle
   };
 };
 
-/** Finalized transaction invoice sent to the customer (seller) after partner check agreement. */
+/** Verified collection invoice sent to the customer when admin marks a pickup as Collected without a partner doorstep check. */
+export const customerCollectedInvoiceEmail = (r: any): AdminAlert => {
+  const device = deviceName(r?.deviceDetails?.brandName, r?.deviceDetails?.modelName);
+  const storage = r?.deviceDetails?.storageCapacity;
+  const invoiceNo = saleInvoiceNumber(r?.requestNumber);
+  const amount = r?.doorstepCheck?.finalAmount ?? r?.indicativeEstimate?.estimatedAmount;
+  const sellerName = r?.customerDetails?.fullName?.trim();
+  return {
+    greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
+    subject: `Your Genie invoice ${invoiceNo} (${r?.requestNumber || ''}): ${device} · ${rupees(amount)}`.trim(),
+    intro: 'Your device collection has been verified by the Genie team and marked as Collected. Here is your official invoice.',
+    replyTo: config.email.from,
+    fields: [
+      { label: 'Invoice number', value: invoiceNo },
+      { label: 'Request number', value: r?.requestNumber },
+      { label: 'Customer', value: r?.customerDetails?.fullName },
+      phoneField('Phone', r?.customerDetails?.phone),
+      { label: 'Device', value: [device, storage].filter(Boolean).join(' · ') },
+      { label: 'IMEI / serial', value: r?.deviceDetails?.imeiOrSerial },
+      { label: 'Finalized amount', value: rupees(amount) },
+      { label: 'Payout method', value: payout(r?.payoutDetails) },
+      { label: 'Collected by', value: r?.doorstepCheck?.partnerName || r?.assignedCollector?.staffName },
+      { label: 'Verified on', value: submittedAt(new Date()) },
+      emailField('Need help? Support', config.email.from),
+    ],
+    footer: `Sent by Genie · Support: ${config.email.from}`,
+  };
+};
+
+/** Finalized transaction invoice sent to the customer (seller) once admin verifies & marks Collected. */
 export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => {
   const device = deviceName(check.device?.brandName, check.device?.modelName);
   const invoiceNo = saleInvoiceNumber(check.requestNumber);
@@ -353,19 +382,21 @@ export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => 
   return {
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
-    intro: 'Your device pickup and final price with Genie has been finalized. Here is your invoice summary.',
+    intro: 'Your device collection has been verified by the Genie team and marked as Collected. Here is your official transaction invoice.',
     replyTo: config.email.from,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
       { label: 'Request number', value: check.requestNumber },
+      { label: 'Customer', value: r?.customerDetails?.fullName },
+      phoneField('Phone', r?.customerDetails?.phone),
       { label: 'Device', value: [device, check.device?.checkedStorage].filter(Boolean).join(' · ') },
       { label: 'IMEI / serial', value: check.imei },
       { label: 'Quoted price', value: rupees(check.quotedAmount) },
       { label: 'Price breakdown adjustments', value: changeLines(check) },
       { label: 'Finalized payout amount', value: rupees(check.finalAmount) },
       { label: 'Payout method', value: payout(r?.payoutDetails) },
-      { label: 'Handled by partner', value: [check.partnerName, check.partnerCode].filter(Boolean).join(' · ') },
-      { label: 'Finalized on', value: submittedAt(check.createdAt ? new Date(check.createdAt) : undefined) },
+      { label: 'Collected by partner', value: [check.partnerName, check.partnerCode].filter(Boolean).join(' · ') },
+      { label: 'Verified & collected on', value: submittedAt(new Date()) },
       emailField('Need help? Support', config.email.from),
     ],
     footer: `Sent by Genie · Support: ${config.email.from}`,

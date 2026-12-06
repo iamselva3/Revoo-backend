@@ -9,7 +9,6 @@ import { DoorstepPricing } from '../../infrastructure/pricing/DoorstepPricing.js
 import { TokenService, PARTNER_SESSION_HOURS } from '../../infrastructure/security/tokenService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import {
-  customerDoorstepInvoiceEmail,
   doorstepCheckAlert,
   doorstepFinalizedInvoiceAdminAlert,
   partnerCredentialsEmail,
@@ -306,11 +305,11 @@ export class PartnerController {
         notes,
       });
 
-      // Keep indicative quote intact, set the resulting request status + timeline entry, and
-      // attach the latest doorstepCheck summary for the admin panel.
+      // Keep indicative quote intact, move status to RECEIVED_BY_PARTNER when customer agrees to sell,
+      // and attach the latest doorstepCheck summary for admin verification & Mark as Collected.
       const nextStatus =
         outcome === 'AGREED'
-          ? RequestStatus.COLLECTED
+          ? RequestStatus.RECEIVED_BY_PARTNER
           : outcome === 'DECLINED'
             ? RequestStatus.OFFER_REJECTED
             : RequestStatus.CANCELLED;
@@ -318,6 +317,7 @@ export class PartnerController {
         outcome === 'AGREED'
           ? ![
               ...CLOSED_STATUSES,
+              RequestStatus.RECEIVED_BY_PARTNER,
               RequestStatus.COLLECTED,
               RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
               RequestStatus.UNDER_INSPECTION,
@@ -330,7 +330,7 @@ export class PartnerController {
 
       const timelineNote =
         outcome === 'AGREED'
-          ? `Verified & collected at doorstep by ${check.partnerName} (${check.partnerCode}) for ₹${check.finalAmount.toLocaleString('en-IN')}.`
+          ? `Received by partner ${check.partnerName} (${check.partnerCode}) & deal closed at doorstep for ₹${check.finalAmount.toLocaleString('en-IN')}. Awaiting admin verification & Mark as Collected.`
           : outcome === 'DECLINED'
             ? `Customer declined doorstep offer (₹${check.finalAmount.toLocaleString('en-IN')}) checked by ${check.partnerName} (${check.partnerCode}).`
             : `Pickup rejected / not buyable at doorstep: ${notBuyableReason} (${check.partnerName}).`;
@@ -338,6 +338,7 @@ export class PartnerController {
       const updateOps: any = {
         $set: {
           ...(shouldAdvanceStatus ? { status: nextStatus } : {}),
+          ...(imei ? { 'deviceDetails.imeiOrSerial': imei } : {}),
           doorstepCheck: {
             checkId: check._id,
             partnerName: check.partnerName,
@@ -359,8 +360,8 @@ export class PartnerController {
       };
       await BuybackRequestModel.updateOne({ _id: request._id }, updateOps);
 
-      // When the partner finalizes a purchase, invoice both the Genie team and the customer (seller).
-      // Otherwise alert the team why the pickup did not go ahead.
+      // Alert the Genie team immediately when partner closes the deal; customer's final invoice is sent
+      // once Admin verifies and clicks "Mark as Collected".
       const checkObj = check.toObject();
       const reqObj = request.toObject();
       if (outcome === 'AGREED') {
@@ -373,9 +374,6 @@ export class PartnerController {
           ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
           : reqObj;
         void NotificationService.emailAdmins(doorstepFinalizedInvoiceAdminAlert(checkObj, enrichedReq));
-        if (customerEmail) {
-          void NotificationService.emailCustomer(customerEmail, customerDoorstepInvoiceEmail(checkObj, enrichedReq));
-        }
       } else {
         void NotificationService.emailAdmins(doorstepCheckAlert(checkObj, reqObj));
       }

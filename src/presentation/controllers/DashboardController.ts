@@ -28,7 +28,7 @@ export class DashboardController {
         BuybackRequestModel.countDocuments({ status: RequestStatus.SUBMITTED }),
         BuybackRequestModel.countDocuments({ status: RequestStatus.UNDER_REVIEW }),
         BuybackRequestModel.countDocuments({
-          status: { $in: [RequestStatus.COLLECTION_SCHEDULED, RequestStatus.ASSIGNED_FOR_COLLECTION] },
+          status: { $in: [RequestStatus.COLLECTION_SCHEDULED, RequestStatus.ASSIGNED_FOR_COLLECTION, RequestStatus.RECEIVED_BY_PARTNER] },
         }),
         BuybackRequestModel.countDocuments({
           status: { $in: [RequestStatus.COLLECTED, RequestStatus.RECEIVED_AT_INSPECTION_CENTRE] },

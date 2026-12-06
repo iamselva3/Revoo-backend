@@ -324,7 +324,7 @@ describe('Pickup partner app', () => {
       expect(badImei.status).toBe(400);
     });
 
-    test('saving a lower price: moves booking to COLLECTED on AGREED while keeping the original quote intact', async () => {
+    test('saving a lower price: moves booking to RECEIVED_BY_PARTNER on AGREED while keeping the original quote intact', async () => {
       const before = await BuybackRequestModel.findById(requestId).lean();
       const res = await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({
         condition: { ...customerAnswers, touchGlassCondition: 'CRACKED_GLASS' },
@@ -342,7 +342,7 @@ describe('Pickup partner app', () => {
       expect(check.photoUrls).toEqual(['https://cdn.genie.test/uploads/requests/a.webp']);
 
       const after = await BuybackRequestModel.findById(requestId).lean();
-      expect(after!.status).toBe(RequestStatus.COLLECTED);
+      expect(after!.status).toBe(RequestStatus.RECEIVED_BY_PARTNER);
       expect(after!.indicativeEstimate.estimatedAmount).toBe(before!.indicativeEstimate.estimatedAmount);
       expect(after!.timeline.length).toBe(before!.timeline.length + 1);
       expect(after!.doorstepCheck).toMatchObject({ partnerName: 'Karthik R', outcome: 'AGREED', difference: check.difference });
@@ -357,12 +357,20 @@ describe('Pickup partner app', () => {
 
   describe('Admin', () => {
     test('sees every price reduced at the door, with the total', async () => {
-      // A second check that kept the price still invoices both the team and the seller
+      // A second check that kept the price notifies the team as Deal closed by partner; customer invoice is held until admin marks Collected
       const teamSpy = jest.spyOn(NotificationService, 'emailAdmins').mockResolvedValue(true);
       const sellerSpy = jest.spyOn(NotificationService, 'emailCustomer').mockResolvedValue(true);
       await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({ condition: customerAnswers, outcome: 'AGREED' });
       expect(teamSpy).toHaveBeenCalledTimes(1);
-      expect(teamSpy.mock.calls[0][0].subject).toContain('Finalized invoice');
+      expect(teamSpy.mock.calls[0][0].subject).toContain('Deal closed by partner');
+      expect(sellerSpy).not.toHaveBeenCalled();
+
+      // Admin verifies and clicks Mark as Collected -> transitions to COLLECTED and emails customer invoice
+      const collectedRes = await asAdmin(request(app).put(`/api/v1/requests/admin/${requestId}/collection-status`)).send({ status: 'COLLECTED' });
+      expect(collectedRes.status).toBe(200);
+      expect(collectedRes.body.data.status).toBe(RequestStatus.COLLECTED);
+      expect(collectedRes.body.invoiceSentTo).toBe('selva@genie.test');
+      expect(collectedRes.body.invoiceNumber).toContain('GENIE-INV-');
       expect(sellerSpy).toHaveBeenCalledWith('selva@genie.test', expect.objectContaining({ subject: expect.stringContaining('Your Genie invoice') }));
       teamSpy.mockRestore();
       sellerSpy.mockRestore();
@@ -540,12 +548,16 @@ describe('Pickup partner app', () => {
       const afterNb = await BuybackRequestModel.findById(bNotBuyable.body.data._id).lean();
       expect(afterNb!.status).toBe(RequestStatus.CANCELLED);
 
-      // Admin can record payout directly once partner finalized AGREED -> COLLECTED
+      // Admin marks partner-closed deal RECEIVED_BY_PARTNER -> COLLECTED before recording payout
       const bAgreed = await mkBooking();
       await asPartner(request(app).post(`/api/v1/partner/requests/${bAgreed.body.data.requestNumber}/checks`)).send({
         condition: customerAnswers,
         outcome: 'AGREED',
       });
+      const markColRes = await asAdmin(
+        request(app).put(`/api/v1/requests/admin/${bAgreed.body.data._id}/collection-status`)
+      ).send({ status: RequestStatus.COLLECTED });
+      expect(markColRes.status).toBe(200);
       const payRes = await asAdmin(request(app).post(`/api/v1/requests/admin/${bAgreed.body.data._id}/payments`)).send({
         amount: bAgreed.body.data.indicativeEstimate.estimatedAmount,
         paymentMethod: 'UPI',

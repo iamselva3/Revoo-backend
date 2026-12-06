@@ -259,7 +259,7 @@ describe('admin alert emails', () => {
 
     test('finalized partner sale generates invoice emails for both team and customer', () => {
       const adminInvoice = doorstepFinalizedInvoiceAdminAlert(check, booking);
-      expect(adminInvoice.subject).toBe('Finalized invoice GENIE-INV-2026-1042 (GENIE-2026-1042): Apple iPhone 15 Pro · ₹10,700');
+      expect(adminInvoice.subject).toBe('Deal closed by partner GENIE-INV-2026-1042 (GENIE-2026-1042): Apple iPhone 15 Pro · ₹10,700');
       expect(adminInvoice.replyTo).toBe('selva@example.com');
       expect(field(adminInvoice, 'Invoice number')?.value).toBe('GENIE-INV-2026-1042');
       expect(field(adminInvoice, 'Finalized amount')?.value).toBe('₹10,700');

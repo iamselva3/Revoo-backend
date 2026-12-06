@@ -13,7 +13,7 @@ class DashboardController {
                 BuybackRequest_js_1.BuybackRequestModel.countDocuments({ status: types_js_1.RequestStatus.SUBMITTED }),
                 BuybackRequest_js_1.BuybackRequestModel.countDocuments({ status: types_js_1.RequestStatus.UNDER_REVIEW }),
                 BuybackRequest_js_1.BuybackRequestModel.countDocuments({
-                    status: { $in: [types_js_1.RequestStatus.COLLECTION_SCHEDULED, types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION] },
+                    status: { $in: [types_js_1.RequestStatus.COLLECTION_SCHEDULED, types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION, types_js_1.RequestStatus.RECEIVED_BY_PARTNER] },
                 }),
                 BuybackRequest_js_1.BuybackRequestModel.countDocuments({
                     status: { $in: [types_js_1.RequestStatus.COLLECTED, types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE] },

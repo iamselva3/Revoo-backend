@@ -18,6 +18,7 @@ const contact_js_1 = require("../../shared/contact.js");
 const regex_js_1 = require("../../shared/regex.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
 const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts.js");
+const DoorstepCheck_js_1 = require("../../infrastructure/database/models/DoorstepCheck.js");
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const StorageService_js_1 = require("../../infrastructure/storage/StorageService.js");
@@ -25,6 +26,7 @@ const DeviceImage_js_1 = require("../../infrastructure/database/models/DeviceIma
 const User_js_1 = require("../../infrastructure/database/models/User.js");
 const Employee_js_1 = require("../../infrastructure/database/models/Employee.js");
 const sequence_js_1 = require("../../infrastructure/database/sequence.js");
+const index_js_1 = require("../../config/index.js");
 const PAYOUT_METHODS = ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'];
 const TERMINAL_REQUEST_STATUSES = new Set([
     types_js_1.RequestStatus.PAYMENT_COMPLETED,
@@ -35,6 +37,7 @@ const COLLECTION_UPDATE_TARGETS = new Set([
     types_js_1.RequestStatus.UNDER_REVIEW,
     types_js_1.RequestStatus.COLLECTION_SCHEDULED,
     types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
+    types_js_1.RequestStatus.RECEIVED_BY_PARTNER,
     types_js_1.RequestStatus.COLLECTED,
     types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
     types_js_1.RequestStatus.UNDER_INSPECTION,
@@ -54,6 +57,7 @@ const INSPECTION_ALLOWED_FROM = new Set([
     types_js_1.RequestStatus.UNDER_REVIEW,
     types_js_1.RequestStatus.COLLECTION_SCHEDULED,
     types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
+    types_js_1.RequestStatus.RECEIVED_BY_PARTNER,
     types_js_1.RequestStatus.COLLECTED,
     types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
     types_js_1.RequestStatus.UNDER_INSPECTION,
@@ -690,6 +694,7 @@ class BuybackRequestController {
             if (TERMINAL_REQUEST_STATUSES.has(request.status)) {
                 return next(new types_js_1.AppError(`Cannot update collection status of a closed request (${request.status}).`, 400));
             }
+            const previousStatus = request.status;
             request.status = status;
             request.timeline.push({
                 status,
@@ -698,7 +703,49 @@ class BuybackRequestController {
                 updatedBy: req.admin?.fullName || 'Admin',
             });
             await request.save();
-            res.status(200).json({ success: true, message: 'Collection status updated.', data: request });
+            // When Admin verifies & marks the request as Collected, email the finalized invoice to the customer
+            let invoiceNumber;
+            let invoiceSentTo = null;
+            if (status === types_js_1.RequestStatus.COLLECTED && previousStatus !== types_js_1.RequestStatus.COLLECTED) {
+                const reqObj = request.toObject ? request.toObject() : request;
+                if (reqObj.requestNumber && /^REV-/i.test(reqObj.requestNumber)) {
+                    reqObj.requestNumber = reqObj.requestNumber.replace(/^REV-/i, 'GENIE-');
+                }
+                let customerEmail = reqObj.customerDetails?.email;
+                if (!customerEmail && reqObj.userId) {
+                    const owner = await User_js_1.UserModel.findById(reqObj.userId).select('email').lean();
+                    customerEmail = owner?.email;
+                }
+                const enrichedReq = customerEmail && !reqObj.customerDetails?.email
+                    ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
+                    : reqObj;
+                const latestAgreedCheck = await DoorstepCheck_js_1.DoorstepCheckModel.findOne({
+                    requestId: request._id,
+                    outcome: 'AGREED',
+                })
+                    .sort({ createdAt: -1 })
+                    .lean();
+                invoiceNumber = (0, adminAlerts_js_1.saleInvoiceNumber)(reqObj.requestNumber);
+                const invoiceMail = latestAgreedCheck
+                    ? (0, adminAlerts_js_1.customerDoorstepInvoiceEmail)(latestAgreedCheck, enrichedReq)
+                    : (0, adminAlerts_js_1.customerCollectedInvoiceEmail)(enrichedReq);
+                if (customerEmail) {
+                    invoiceSentTo = customerEmail;
+                    void NotificationService_js_1.NotificationService.emailCustomer(customerEmail, invoiceMail);
+                }
+                void NotificationService_js_1.NotificationService.emailAdmins({
+                    ...invoiceMail,
+                    greeting: 'Hello Genie Team,',
+                    intro: `Admin (${req.admin?.fullName || 'Admin'}) verified & marked ${reqObj.requestNumber} as Collected.${customerEmail ? ` Customer invoice sent to ${customerEmail}.` : ''}`,
+                    link: reqObj._id ? { label: 'Open request in admin', url: `${index_js_1.config.adminAlerts.adminUrl}/requests/${reqObj._id}` } : undefined,
+                });
+            }
+            res.status(200).json({
+                success: true,
+                message: 'Collection status updated.',
+                data: request,
+                ...(invoiceNumber ? { invoiceNumber, invoiceSentTo } : {}),
+            });
         }
         catch (err) {
             next(err);

@@ -283,16 +283,17 @@ class PartnerController {
                 photoUrls: cleanPhotoUrls(body.photoUrls),
                 notes,
             });
-            // Keep indicative quote intact, set the resulting request status + timeline entry, and
-            // attach the latest doorstepCheck summary for the admin panel.
+            // Keep indicative quote intact, move status to RECEIVED_BY_PARTNER when customer agrees to sell,
+            // and attach the latest doorstepCheck summary for admin verification & Mark as Collected.
             const nextStatus = outcome === 'AGREED'
-                ? types_js_1.RequestStatus.COLLECTED
+                ? types_js_1.RequestStatus.RECEIVED_BY_PARTNER
                 : outcome === 'DECLINED'
                     ? types_js_1.RequestStatus.OFFER_REJECTED
                     : types_js_1.RequestStatus.CANCELLED;
             const shouldAdvanceStatus = outcome === 'AGREED'
                 ? ![
                     ...CLOSED_STATUSES,
+                    types_js_1.RequestStatus.RECEIVED_BY_PARTNER,
                     types_js_1.RequestStatus.COLLECTED,
                     types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
                     types_js_1.RequestStatus.UNDER_INSPECTION,
@@ -303,13 +304,14 @@ class PartnerController {
                 ].includes(request.status)
                 : !CLOSED_STATUSES.includes(request.status);
             const timelineNote = outcome === 'AGREED'
-                ? `Verified & collected at doorstep by ${check.partnerName} (${check.partnerCode}) for ₹${check.finalAmount.toLocaleString('en-IN')}.`
+                ? `Received by partner ${check.partnerName} (${check.partnerCode}) & deal closed at doorstep for ₹${check.finalAmount.toLocaleString('en-IN')}. Awaiting admin verification & Mark as Collected.`
                 : outcome === 'DECLINED'
                     ? `Customer declined doorstep offer (₹${check.finalAmount.toLocaleString('en-IN')}) checked by ${check.partnerName} (${check.partnerCode}).`
                     : `Pickup rejected / not buyable at doorstep: ${notBuyableReason} (${check.partnerName}).`;
             const updateOps = {
                 $set: {
                     ...(shouldAdvanceStatus ? { status: nextStatus } : {}),
+                    ...(imei ? { 'deviceDetails.imeiOrSerial': imei } : {}),
                     doorstepCheck: {
                         checkId: check._id,
                         partnerName: check.partnerName,
@@ -330,8 +332,8 @@ class PartnerController {
                 },
             };
             await BuybackRequest_js_1.BuybackRequestModel.updateOne({ _id: request._id }, updateOps);
-            // When the partner finalizes a purchase, invoice both the Genie team and the customer (seller).
-            // Otherwise alert the team why the pickup did not go ahead.
+            // Alert the Genie team immediately when partner closes the deal; customer's final invoice is sent
+            // once Admin verifies and clicks "Mark as Collected".
             const checkObj = check.toObject();
             const reqObj = request.toObject();
             if (outcome === 'AGREED') {
@@ -344,9 +346,6 @@ class PartnerController {
                     ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
                     : reqObj;
                 void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepFinalizedInvoiceAdminAlert)(checkObj, enrichedReq));
-                if (customerEmail) {
-                    void NotificationService_js_1.NotificationService.emailCustomer(customerEmail, (0, adminAlerts_js_1.customerDoorstepInvoiceEmail)(checkObj, enrichedReq));
-                }
             }
             else {
                 void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepCheckAlert)(checkObj, reqObj));
