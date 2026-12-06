@@ -16,6 +16,7 @@ import { normalizeIndianMobile, phoneLookupCandidates } from '../../shared/conta
 import { escapeRegex } from '../../shared/regex.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import {
+  buildBuybackInvoicePdfAttachment,
   customerCollectedInvoiceEmail,
   customerDoorstepInvoiceEmail,
   customerPickupConfirmationEmail,
@@ -828,9 +829,14 @@ export class BuybackRequestController {
           .lean();
 
         invoiceNumber = saleInvoiceNumber(reqObj.requestNumber);
-        const invoiceMail = latestAgreedCheck
+        const baseInvoiceMail = latestAgreedCheck
           ? customerDoorstepInvoiceEmail(latestAgreedCheck, enrichedReq)
           : customerCollectedInvoiceEmail(enrichedReq);
+        const pdfAttachment = await buildBuybackInvoicePdfAttachment(enrichedReq, latestAgreedCheck).catch((err) => {
+          console.error('[BuybackRequestController] Failed generating collection invoice PDF:', err);
+          return null;
+        });
+        const invoiceMail = pdfAttachment ? { ...baseInvoiceMail, attachments: [pdfAttachment] } : baseInvoiceMail;
 
         if (customerEmail) {
           invoiceSentTo = customerEmail;
@@ -839,7 +845,7 @@ export class BuybackRequestController {
         void NotificationService.emailAdmins({
           ...invoiceMail,
           greeting: 'Hello Genie Team,',
-          intro: `Admin (${req.admin?.fullName || 'Admin'}) verified & marked ${reqObj.requestNumber} as Collected.${customerEmail ? ` Customer invoice sent to ${customerEmail}.` : ''}`,
+          intro: `Admin (${req.admin?.fullName || 'Admin'}) verified & marked ${reqObj.requestNumber} as Collected.${customerEmail ? ` Customer invoice PDF sent to ${customerEmail}.` : ''}`,
           link: reqObj._id ? { label: 'Open request in admin', url: `${config.adminAlerts.adminUrl}/requests/${reqObj._id}` } : undefined,
         });
       }
@@ -1094,6 +1100,9 @@ export class BuybackRequestController {
 
       const paidObj = payment.toObject();
       const paidReqObj = claimedRequest.toObject();
+      if (paidReqObj.requestNumber && /^REV-/i.test(paidReqObj.requestNumber)) {
+        paidReqObj.requestNumber = paidReqObj.requestNumber.replace(/^REV-/i, 'GENIE-');
+      }
       let paidCustomerEmail = paidReqObj.customerDetails?.email;
       if (!paidCustomerEmail && paidReqObj.userId) {
         const owner = await UserModel.findById(paidReqObj.userId).select('email').lean();
@@ -1102,9 +1111,23 @@ export class BuybackRequestController {
       const enrichedPaidReq = paidCustomerEmail && !paidReqObj.customerDetails?.email
         ? { ...paidReqObj, customerDetails: { ...(paidReqObj.customerDetails || {}), email: paidCustomerEmail } }
         : paidReqObj;
+      const latestPaidCheck = await DoorstepCheckModel.findOne({
+        requestId: claimedRequest._id,
+        outcome: 'AGREED',
+      })
+        .sort({ createdAt: -1 })
+        .lean();
+      const payoutPdf = await buildBuybackInvoicePdfAttachment(enrichedPaidReq, latestPaidCheck, paidObj).catch((err) => {
+        console.error('[BuybackRequestController] Failed generating payout invoice PDF:', err);
+        return null;
+      });
       void NotificationService.emailAdmins(payoutCompletedAdminAlert(paidObj, enrichedPaidReq));
       if (paidCustomerEmail) {
-        void NotificationService.emailCustomer(paidCustomerEmail, customerPayoutInvoiceEmail(paidObj, enrichedPaidReq));
+        const payoutMail = customerPayoutInvoiceEmail(paidObj, enrichedPaidReq);
+        void NotificationService.emailCustomer(
+          paidCustomerEmail,
+          payoutPdf ? { ...payoutMail, attachments: [payoutPdf] } : payoutMail
+        );
       }
 
       await logAuditEvent({

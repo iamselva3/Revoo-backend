@@ -32,6 +32,12 @@ export interface AdminAlertField {
   href?: string;
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 /** An email sent by Genie (to the team or a customer). */
 export interface AdminAlert {
   subject: string;
@@ -42,6 +48,7 @@ export interface AdminAlert {
   link?: { label: string; url: string };
   greeting?: string;
   footer?: string;
+  attachments?: EmailAttachment[];
 }
 
 const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -142,6 +149,7 @@ export class NotificationService {
     text: string;
     html: string;
     replyTo?: string;
+    attachments?: EmailAttachment[];
   }): Promise<void> {
     if (NotificationService.hasWebhookConfigured()) {
       const response = await fetch(config.email.webhookUrl, {
@@ -155,6 +163,15 @@ export class NotificationService {
           subject: payload.subject,
           text: payload.text,
           html: payload.html,
+          ...(payload.attachments?.length
+            ? {
+                attachments: payload.attachments.map((att) => ({
+                  filename: att.filename,
+                  mimeType: att.contentType || 'application/pdf',
+                  contentBase64: att.content.toString('base64'),
+                })),
+              }
+            : {}),
         }),
         signal: AbortSignal.timeout(15000),
       });
@@ -184,6 +201,15 @@ export class NotificationService {
       subject: payload.subject,
       text: payload.text,
       html: payload.html,
+      ...(payload.attachments?.length
+        ? {
+            attachments: payload.attachments.map((att) => ({
+              filename: att.filename,
+              content: att.content,
+              contentType: att.contentType || 'application/pdf',
+            })),
+          }
+        : {}),
     });
   }
 
@@ -307,6 +333,7 @@ export class NotificationService {
         subject: mail.subject,
         text: adminAlertText(mail),
         html: adminAlertHtml(mail),
+        attachments: mail.attachments,
       });
       return true;
     } catch (err: any) {

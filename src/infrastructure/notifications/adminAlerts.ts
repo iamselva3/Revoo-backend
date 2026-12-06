@@ -3,7 +3,8 @@
  * app), a Buy-store order (app) or a support enquiry. Sent to ADMIN_NOTIFY_EMAILS.
  */
 import { config } from '../../config/index.js';
-import type { AdminAlert } from './NotificationService.js';
+import type { AdminAlert, EmailAttachment } from './NotificationService.js';
+import { generateBuybackInvoicePdf } from './invoicePdf.js';
 
 // Written out by hand: Node's own date formatting differs between versions
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -352,25 +353,21 @@ export const customerCollectedInvoiceEmail = (r: any): AdminAlert => {
   const invoiceNo = saleInvoiceNumber(r?.requestNumber);
   const amount = r?.doorstepCheck?.finalAmount ?? r?.indicativeEstimate?.estimatedAmount;
   const sellerName = r?.customerDetails?.fullName?.trim();
+  const displayDevice = [device, storage].filter(Boolean).join(' ');
   return {
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${r?.requestNumber || ''}): ${device} · ${rupees(amount)}`.trim(),
-    intro: 'Your device collection has been verified by the Genie team and marked as Collected. Here is your official invoice.',
+    intro: `Thank you for selling your ${displayDevice || 'device'} with Genie! Your device collection has been verified, and your official invoice (${invoiceNo}) is attached as a PDF below.`,
     replyTo: config.email.from,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
       { label: 'Request number', value: r?.requestNumber },
-      { label: 'Customer', value: r?.customerDetails?.fullName },
-      phoneField('Phone', r?.customerDetails?.phone),
       { label: 'Device', value: [device, storage].filter(Boolean).join(' · ') },
-      { label: 'IMEI / serial', value: r?.deviceDetails?.imeiOrSerial },
-      { label: 'Finalized amount', value: rupees(amount) },
+      { label: 'Finalized payout amount', value: rupees(amount) },
       { label: 'Payout method', value: payout(r?.payoutDetails) },
-      { label: 'Collected by', value: r?.doorstepCheck?.partnerName || r?.assignedCollector?.staffName },
-      { label: 'Verified on', value: submittedAt(new Date()) },
       emailField('Need help? Support', config.email.from),
     ],
-    footer: `Sent by Genie · Support: ${config.email.from}`,
+    footer: `Thank you for choosing Genie! · Support: ${config.email.from}`,
   };
 };
 
@@ -379,29 +376,71 @@ export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => 
   const device = deviceName(check.device?.brandName, check.device?.modelName);
   const invoiceNo = saleInvoiceNumber(check.requestNumber);
   const sellerName = r?.customerDetails?.fullName?.trim();
+  const displayDevice = [device, check.device?.checkedStorage].filter(Boolean).join(' ');
   return {
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
-    intro: 'Your device collection has been verified by the Genie team and marked as Collected. Here is your official transaction invoice.',
+    intro: `Thank you for selling your ${displayDevice || 'device'} with Genie! Your pickup has been verified and collected, and your official invoice (${invoiceNo}) is attached as a PDF below.`,
     replyTo: config.email.from,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
       { label: 'Request number', value: check.requestNumber },
-      { label: 'Customer', value: r?.customerDetails?.fullName },
-      phoneField('Phone', r?.customerDetails?.phone),
       { label: 'Device', value: [device, check.device?.checkedStorage].filter(Boolean).join(' · ') },
-      { label: 'IMEI / serial', value: check.imei },
-      { label: 'Quoted price', value: rupees(check.quotedAmount) },
-      { label: 'Price breakdown adjustments', value: changeLines(check) },
       { label: 'Finalized payout amount', value: rupees(check.finalAmount) },
       { label: 'Payout method', value: payout(r?.payoutDetails) },
-      { label: 'Collected by partner', value: [check.partnerName, check.partnerCode].filter(Boolean).join(' · ') },
-      { label: 'Verified & collected on', value: submittedAt(new Date()) },
       emailField('Need help? Support', config.email.from),
     ],
-    footer: `Sent by Genie · Support: ${config.email.from}`,
+    footer: `Thank you for choosing Genie! · Support: ${config.email.from}`,
   };
 };
+
+/** Generates a PDF attachment for a customer collection / payout invoice email. */
+export async function buildBuybackInvoicePdfAttachment(
+  r: any,
+  check?: any,
+  payment?: any
+): Promise<EmailAttachment> {
+  const requestNumber = check?.requestNumber || r?.requestNumber || '';
+  const invoiceNumber = saleInvoiceNumber(requestNumber);
+  const device = deviceName(
+    check?.device?.brandName || r?.deviceDetails?.brandName,
+    check?.device?.modelName || r?.deviceDetails?.modelName
+  );
+  const storage = check?.device?.checkedStorage || r?.deviceDetails?.storageCapacity;
+  const finalAmount =
+    payment?.amount ??
+    check?.finalAmount ??
+    r?.doorstepCheck?.finalAmount ??
+    r?.indicativeEstimate?.estimatedAmount ??
+    0;
+  const partnerLabel = check
+    ? [check.partnerName, check.partnerCode].filter(Boolean).join(' · ')
+    : r?.doorstepCheck?.partnerName || r?.assignedCollector?.staffName;
+
+  const content = await generateBuybackInvoicePdf({
+    invoiceNumber,
+    requestNumber,
+    customerName: r?.customerDetails?.fullName,
+    customerPhone: r?.customerDetails?.phone,
+    customerEmail: r?.customerDetails?.email,
+    pickupAddress: formatPickupAddress(r?.pickupAddress),
+    deviceLabel: [device, storage].filter(Boolean).join(' · ') || 'Smartphone',
+    imei: check?.imei || r?.deviceDetails?.imeiOrSerial,
+    quotedAmount: check?.quotedAmount ?? r?.indicativeEstimate?.estimatedAmount,
+    finalAmount,
+    changes: Array.isArray(check?.changes) ? check.changes : undefined,
+    payoutSummary: payout(r?.payoutDetails),
+    partnerLabel,
+    paymentReference: payment?.paymentReference,
+    issuedAt: payment?.paidAt ? new Date(payment.paidAt) : new Date(),
+  });
+
+  return {
+    filename: `${invoiceNumber}.pdf`,
+    content,
+    contentType: 'application/pdf',
+  };
+}
 
 /** Booking confirmation email sent to the customer when submitting a pickup request. */
 export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
@@ -508,10 +547,11 @@ export const customerPayoutInvoiceEmail = (payment: any, r: any): AdminAlert => 
   const device = deviceName(r?.deviceDetails?.brandName, r?.deviceDetails?.modelName);
   const amount = rupees(payment.amount);
   const name = r?.customerDetails?.fullName?.trim();
+  const invoiceNo = saleInvoiceNumber(r?.requestNumber);
   return {
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Payment receipt ${r?.requestNumber || ''}: ${amount} paid for ${device}`.trim(),
-    intro: 'Your payout from Genie has been completed! Please find your payment receipt below.',
+    intro: `Thank you for choosing Genie! Your payout of ${amount || 'the finalized amount'} for your ${device || 'device'} has been completed. Please find your official invoice (${invoiceNo}) attached as a PDF below.`,
     replyTo: config.email.from,
     fields: [
       { label: 'Payment reference', value: payment.paymentReference },

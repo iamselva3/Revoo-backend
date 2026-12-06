@@ -102,6 +102,15 @@ class NotificationService {
                     subject: payload.subject,
                     text: payload.text,
                     html: payload.html,
+                    ...(payload.attachments?.length
+                        ? {
+                            attachments: payload.attachments.map((att) => ({
+                                filename: att.filename,
+                                mimeType: att.contentType || 'application/pdf',
+                                contentBase64: att.content.toString('base64'),
+                            })),
+                        }
+                        : {}),
                 }),
                 signal: AbortSignal.timeout(15000),
             });
@@ -132,6 +141,15 @@ class NotificationService {
             subject: payload.subject,
             text: payload.text,
             html: payload.html,
+            ...(payload.attachments?.length
+                ? {
+                    attachments: payload.attachments.map((att) => ({
+                        filename: att.filename,
+                        content: att.content,
+                        contentType: att.contentType || 'application/pdf',
+                    })),
+                }
+                : {}),
         });
     }
     static fromAddress() {
@@ -242,6 +260,7 @@ class NotificationService {
                 subject: mail.subject,
                 text: (0, exports.adminAlertText)(mail),
                 html: (0, exports.adminAlertHtml)(mail),
+                attachments: mail.attachments,
             });
             return true;
         }

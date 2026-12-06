@@ -548,16 +548,26 @@ describe('Pickup partner app', () => {
       const afterNb = await BuybackRequestModel.findById(bNotBuyable.body.data._id).lean();
       expect(afterNb!.status).toBe(RequestStatus.CANCELLED);
 
-      // Admin marks partner-closed deal RECEIVED_BY_PARTNER -> COLLECTED before recording payout
+      // Admin marks partner-closed deal RECEIVED_BY_PARTNER -> COLLECTED and emails customer invoice PDF
       const bAgreed = await mkBooking();
       await asPartner(request(app).post(`/api/v1/partner/requests/${bAgreed.body.data.requestNumber}/checks`)).send({
         condition: customerAnswers,
         outcome: 'AGREED',
       });
+      const custSpy = jest.spyOn(NotificationService, 'emailCustomer').mockResolvedValue(true);
       const markColRes = await asAdmin(
         request(app).put(`/api/v1/requests/admin/${bAgreed.body.data._id}/collection-status`)
       ).send({ status: RequestStatus.COLLECTED });
       expect(markColRes.status).toBe(200);
+      expect(custSpy).toHaveBeenCalledTimes(1);
+      const [custTo, custMail] = custSpy.mock.calls[0];
+      expect(custTo).toBe('selva@genie.test');
+      expect(custMail.intro).toContain('Thank you for selling');
+      expect(custMail.attachments).toHaveLength(1);
+      expect(custMail.attachments![0].filename).toMatch(/^GENIE-INV-.*\.pdf$/);
+      expect(custMail.attachments![0].contentType).toBe('application/pdf');
+      expect(custMail.attachments![0].content.subarray(0, 5).toString('utf8')).toBe('%PDF-');
+      custSpy.mockRestore();
       const payRes = await asAdmin(request(app).post(`/api/v1/requests/admin/${bAgreed.body.data._id}/payments`)).send({
         amount: bAgreed.body.data.indicativeEstimate.estimatedAmount,
         paymentMethod: 'UPI',

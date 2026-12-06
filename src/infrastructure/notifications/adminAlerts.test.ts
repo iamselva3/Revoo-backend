@@ -5,6 +5,7 @@
 import { NotificationService, adminAlertHtml, adminAlertText } from './NotificationService.js';
 import { config } from '../../config/index.js';
 import {
+  buildBuybackInvoicePdfAttachment,
   customerDoorstepInvoiceEmail,
   customerEnquiryConfirmationEmail,
   customerOrderInvoiceEmail,
@@ -358,6 +359,36 @@ describe('admin alert emails', () => {
       expect(field(alert, 'Partner entered condition')?.value).toContain('Battery health < 83%');
       expect(field(alert, 'Checked price breakdown')?.value).toContain('Touch glass (Cracked or broken): −₹19,600');
       expect(field(alert, 'Photos')?.value).toContain('https://cdn.genie.test/doorstep/1.jpg');
+    });
+
+    test('generates valid buyback invoice PDF and forwards attachments through email transport', async () => {
+      const pdf = await buildBuybackInvoicePdfAttachment(booking, check);
+      expect(pdf.filename).toBe('GENIE-INV-2026-1042.pdf');
+      expect(pdf.contentType).toBe('application/pdf');
+      expect(pdf.content.subarray(0, 5).toString('utf8')).toBe('%PDF-');
+      expect(pdf.content.length).toBeGreaterThan(500);
+
+      const env = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      const sendMail = jest.fn().mockResolvedValue({});
+      jest.spyOn(NotificationService, 'isEmailConfigured').mockReturnValue(true);
+      jest.spyOn(NotificationService as any, 'getMailTransporter').mockReturnValue({ sendMail });
+
+      try {
+        const mail = { ...customerDoorstepInvoiceEmail(check, booking), attachments: [pdf] };
+        expect(mail.intro).toContain('Thank you for selling your Apple iPhone 15 Pro');
+        expect(mail.intro).toContain('attached as a PDF');
+        expect(await NotificationService.emailCustomer('selva@example.com', mail)).toBe(true);
+        expect(sendMail.mock.calls[0][0].attachments).toEqual([
+          expect.objectContaining({
+            filename: 'GENIE-INV-2026-1042.pdf',
+            contentType: 'application/pdf',
+          }),
+        ]);
+      } finally {
+        process.env.NODE_ENV = env;
+        jest.restoreAllMocks();
+      }
     });
   });
 });

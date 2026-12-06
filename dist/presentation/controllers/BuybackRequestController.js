@@ -726,9 +726,14 @@ class BuybackRequestController {
                     .sort({ createdAt: -1 })
                     .lean();
                 invoiceNumber = (0, adminAlerts_js_1.saleInvoiceNumber)(reqObj.requestNumber);
-                const invoiceMail = latestAgreedCheck
+                const baseInvoiceMail = latestAgreedCheck
                     ? (0, adminAlerts_js_1.customerDoorstepInvoiceEmail)(latestAgreedCheck, enrichedReq)
                     : (0, adminAlerts_js_1.customerCollectedInvoiceEmail)(enrichedReq);
+                const pdfAttachment = await (0, adminAlerts_js_1.buildBuybackInvoicePdfAttachment)(enrichedReq, latestAgreedCheck).catch((err) => {
+                    console.error('[BuybackRequestController] Failed generating collection invoice PDF:', err);
+                    return null;
+                });
+                const invoiceMail = pdfAttachment ? { ...baseInvoiceMail, attachments: [pdfAttachment] } : baseInvoiceMail;
                 if (customerEmail) {
                     invoiceSentTo = customerEmail;
                     void NotificationService_js_1.NotificationService.emailCustomer(customerEmail, invoiceMail);
@@ -736,7 +741,7 @@ class BuybackRequestController {
                 void NotificationService_js_1.NotificationService.emailAdmins({
                     ...invoiceMail,
                     greeting: 'Hello Genie Team,',
-                    intro: `Admin (${req.admin?.fullName || 'Admin'}) verified & marked ${reqObj.requestNumber} as Collected.${customerEmail ? ` Customer invoice sent to ${customerEmail}.` : ''}`,
+                    intro: `Admin (${req.admin?.fullName || 'Admin'}) verified & marked ${reqObj.requestNumber} as Collected.${customerEmail ? ` Customer invoice PDF sent to ${customerEmail}.` : ''}`,
                     link: reqObj._id ? { label: 'Open request in admin', url: `${index_js_1.config.adminAlerts.adminUrl}/requests/${reqObj._id}` } : undefined,
                 });
             }
@@ -954,6 +959,9 @@ class BuybackRequestController {
             });
             const paidObj = payment.toObject();
             const paidReqObj = claimedRequest.toObject();
+            if (paidReqObj.requestNumber && /^REV-/i.test(paidReqObj.requestNumber)) {
+                paidReqObj.requestNumber = paidReqObj.requestNumber.replace(/^REV-/i, 'GENIE-');
+            }
             let paidCustomerEmail = paidReqObj.customerDetails?.email;
             if (!paidCustomerEmail && paidReqObj.userId) {
                 const owner = await User_js_1.UserModel.findById(paidReqObj.userId).select('email').lean();
@@ -962,9 +970,20 @@ class BuybackRequestController {
             const enrichedPaidReq = paidCustomerEmail && !paidReqObj.customerDetails?.email
                 ? { ...paidReqObj, customerDetails: { ...(paidReqObj.customerDetails || {}), email: paidCustomerEmail } }
                 : paidReqObj;
+            const latestPaidCheck = await DoorstepCheck_js_1.DoorstepCheckModel.findOne({
+                requestId: claimedRequest._id,
+                outcome: 'AGREED',
+            })
+                .sort({ createdAt: -1 })
+                .lean();
+            const payoutPdf = await (0, adminAlerts_js_1.buildBuybackInvoicePdfAttachment)(enrichedPaidReq, latestPaidCheck, paidObj).catch((err) => {
+                console.error('[BuybackRequestController] Failed generating payout invoice PDF:', err);
+                return null;
+            });
             void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.payoutCompletedAdminAlert)(paidObj, enrichedPaidReq));
             if (paidCustomerEmail) {
-                void NotificationService_js_1.NotificationService.emailCustomer(paidCustomerEmail, (0, adminAlerts_js_1.customerPayoutInvoiceEmail)(paidObj, enrichedPaidReq));
+                const payoutMail = (0, adminAlerts_js_1.customerPayoutInvoiceEmail)(paidObj, enrichedPaidReq);
+                void NotificationService_js_1.NotificationService.emailCustomer(paidCustomerEmail, payoutPdf ? { ...payoutMail, attachments: [payoutPdf] } : payoutMail);
             }
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
