@@ -16,6 +16,7 @@ const NotificationService_js_1 = require("../../infrastructure/notifications/Not
 const adminAlerts_js_1 = require("../../infrastructure/notifications/adminAlerts.js");
 const User_js_1 = require("../../infrastructure/database/models/User.js");
 const contact_js_1 = require("../../shared/contact.js");
+const regex_js_1 = require("../../shared/regex.js");
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const MAX_WRONG_PINS = 5;
@@ -316,6 +317,75 @@ class PartnerController {
                 void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepCheckAlert)(checkObj, reqObj));
             }
             res.status(201).json({ success: true, message: 'Check saved.', data: check });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
+    /** GET /partner/assignments: pickups assigned to the signed-in partner by admin. */
+    static async myAssignments(req, res, next) {
+        try {
+            const partnerId = req.partner.id;
+            const partnerName = String(req.partner.fullName || '').trim();
+            const orFilters = [];
+            if (mongoose_1.default.Types.ObjectId.isValid(partnerId)) {
+                orFilters.push({ 'assignedCollector.staffId': new mongoose_1.default.Types.ObjectId(partnerId) });
+            }
+            if (partnerName) {
+                orFilters.push({
+                    'assignedCollector.staffName': { $regex: `^\\s*${(0, regex_js_1.escapeRegex)(partnerName)}\\s*$`, $options: 'i' },
+                });
+            }
+            if (orFilters.length === 0) {
+                return res.status(200).json({ success: true, data: [] });
+            }
+            const requests = await BuybackRequest_js_1.BuybackRequestModel.find({
+                status: { $nin: CLOSED_STATUSES },
+                $or: orFilters,
+            })
+                .populate('deviceDetails.modelId', 'imageUrl name')
+                .sort({ 'assignedCollector.scheduledDate': 1, updatedAt: -1 })
+                .limit(50)
+                .lean();
+            const data = requests
+                .map((r) => {
+                const model = typeof r.deviceDetails?.modelId === 'object' ? r.deviceDetails.modelId : null;
+                const a = r.pickupAddress || {};
+                return {
+                    id: String(r._id),
+                    requestNumber: displayNumber(r.requestNumber),
+                    status: r.status,
+                    device: {
+                        brandName: r.deviceDetails?.brandName,
+                        modelName: r.deviceDetails?.modelName || model?.name,
+                        storage: r.deviceDetails?.storageCapacity,
+                        imageUrl: model?.imageUrl,
+                    },
+                    customer: {
+                        fullName: r.customerDetails?.fullName,
+                        phone: r.customerDetails?.phone,
+                    },
+                    pickupAddress: {
+                        street: a.street,
+                        area: a.area,
+                        city: a.city,
+                        pincode: a.pincode,
+                    },
+                    scheduledDate: r.assignedCollector?.scheduledDate || r.scheduledPickupDate,
+                    timeSlot: r.assignedCollector?.timeSlot || r.preferredTimeWindow,
+                    quotedAmount: r.indicativeEstimate?.estimatedAmount || 0,
+                    doorstepCheck: r.doorstepCheck
+                        ? {
+                            outcome: r.doorstepCheck.outcome,
+                            finalAmount: r.doorstepCheck.finalAmount,
+                            checkedAt: r.doorstepCheck.checkedAt,
+                        }
+                        : undefined,
+                };
+            })
+                // Pending doorstep check first, already-checked bookings underneath
+                .sort((a, b) => Number(Boolean(a.doorstepCheck)) - Number(Boolean(b.doorstepCheck)));
+            res.status(200).json({ success: true, data });
         }
         catch (err) {
             next(err);

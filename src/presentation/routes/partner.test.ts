@@ -179,6 +179,40 @@ describe('Pickup partner app', () => {
   });
 
   describe('Checking the device at the door', () => {
+    test('assigned pickups from Admin appear on GET /partner/assignments for that partner only', async () => {
+      // Assign by name even without sending staffId to also test name->Employee resolution
+      const assignRes = await asAdmin(request(app).post(`/api/v1/requests/admin/${requestId}/assign-collection`)).send({
+        collectorStaffName: 'Karthik R',
+        scheduledDate: '2026-12-10',
+        timeSlot: 'Morning (10:00 AM - 01:00 PM)',
+      });
+      expect(assignRes.status).toBe(200);
+
+      const mine = await asPartner(request(app).get('/api/v1/partner/assignments'));
+      expect(mine.status).toBe(200);
+      expect(mine.body.data.some((a: any) => a.requestNumber === requestNumber)).toBe(true);
+
+      const otherEmp = await EmployeeModel.create({
+        fullName: 'Other Executive',
+        employeeCode: 'GP-999',
+        phone: '+91 98765 00000',
+        email: 'other@genie.test',
+        district: 'Madurai',
+        partnerAccessEnabled: true,
+      });
+      const otherToken = TokenService.generatePartnerToken({
+        employeeId: String(otherEmp._id),
+        fullName: otherEmp.fullName,
+        employeeCode: otherEmp.employeeCode,
+        type: 'PARTNER',
+      });
+      const otherRes = await request(app)
+        .get('/api/v1/partner/assignments')
+        .set('Authorization', `Bearer ${otherToken}`);
+      expect(otherRes.status).toBe(200);
+      expect(otherRes.body.data).toEqual([]);
+    });
+
     test('typing or scanning the booking number shows the customer, the device, their answers and the quote', async () => {
       // The QR holds a link; a typed number may have spaces
       for (const ref of [requestNumber, requestNumber.toLowerCase().replace(/-/g, ' '), `https://genietn.in/partner?r=${requestNumber}`]) {

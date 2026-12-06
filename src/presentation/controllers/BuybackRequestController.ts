@@ -27,6 +27,7 @@ import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest } from '../midd
 import { StorageService } from '../../infrastructure/storage/StorageService.js';
 import { DeviceImageModel } from '../../infrastructure/database/models/DeviceImage.js';
 import { UserModel } from '../../infrastructure/database/models/User.js';
+import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
 import { createWithUniqueSequence } from '../../infrastructure/database/sequence.js';
 import { config } from '../../config/index.js';
 
@@ -697,17 +698,40 @@ export class BuybackRequestController {
         return next(new AppError(`Cannot assign collection for request in status: ${request.status}`, 400));
       }
 
+      const rawName = typeof collectorStaffName === 'string' ? collectorStaffName.trim() : '';
+      const hasRealStaffId =
+        typeof collectorStaffId === 'string' &&
+        mongoose.Types.ObjectId.isValid(collectorStaffId) &&
+        collectorStaffId !== '65e94b281b37f40192a54321';
+
+      let resolvedEmployee: any = hasRealStaffId
+        ? await EmployeeModel.findById(collectorStaffId).select('_id fullName').lean()
+        : null;
+      if (!resolvedEmployee && rawName) {
+        resolvedEmployee = await EmployeeModel.findOne({
+          fullName: { $regex: `^\\s*${escapeRegex(rawName)}\\s*$`, $options: 'i' },
+        })
+          .select('_id fullName')
+          .lean();
+      }
+      const staffName = resolvedEmployee?.fullName || rawName;
+      if (!staffName) {
+        return next(new AppError('Please choose or enter collection staff.', 400));
+      }
+      const parsedDate = scheduledDate ? new Date(scheduledDate) : new Date();
+      const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+
       request.assignedCollector = {
-        staffId: collectorStaffId,
-        staffName: collectorStaffName,
-        scheduledDate: new Date(scheduledDate),
+        ...(resolvedEmployee?._id ? { staffId: resolvedEmployee._id } : {}),
+        staffName,
+        scheduledDate: safeDate,
         timeSlot: timeSlot || 'Morning (10 AM - 1 PM)',
       };
       request.status = RequestStatus.ASSIGNED_FOR_COLLECTION;
       request.timeline.push({
         status: RequestStatus.ASSIGNED_FOR_COLLECTION,
         timestamp: new Date(),
-        note: `Collection assigned to ${collectorStaffName} for ${new Date(scheduledDate).toLocaleDateString()}. Notes: ${notes || 'None'}`,
+        note: `Collection assigned to ${staffName} for ${safeDate.toLocaleDateString()}. Notes: ${notes || 'None'}`,
         updatedBy: req.admin?.fullName || 'Admin',
       });
       await request.save();

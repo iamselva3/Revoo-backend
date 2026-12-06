@@ -23,6 +23,7 @@ const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const StorageService_js_1 = require("../../infrastructure/storage/StorageService.js");
 const DeviceImage_js_1 = require("../../infrastructure/database/models/DeviceImage.js");
 const User_js_1 = require("../../infrastructure/database/models/User.js");
+const Employee_js_1 = require("../../infrastructure/database/models/Employee.js");
 const sequence_js_1 = require("../../infrastructure/database/sequence.js");
 const PAYOUT_METHODS = ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'];
 const TERMINAL_REQUEST_STATUSES = new Set([
@@ -611,17 +612,37 @@ class BuybackRequestController {
             if (!ASSIGN_ALLOWED_FROM.has(request.status)) {
                 return next(new types_js_1.AppError(`Cannot assign collection for request in status: ${request.status}`, 400));
             }
+            const rawName = typeof collectorStaffName === 'string' ? collectorStaffName.trim() : '';
+            const hasRealStaffId = typeof collectorStaffId === 'string' &&
+                mongoose_1.default.Types.ObjectId.isValid(collectorStaffId) &&
+                collectorStaffId !== '65e94b281b37f40192a54321';
+            let resolvedEmployee = hasRealStaffId
+                ? await Employee_js_1.EmployeeModel.findById(collectorStaffId).select('_id fullName').lean()
+                : null;
+            if (!resolvedEmployee && rawName) {
+                resolvedEmployee = await Employee_js_1.EmployeeModel.findOne({
+                    fullName: { $regex: `^\\s*${(0, regex_js_1.escapeRegex)(rawName)}\\s*$`, $options: 'i' },
+                })
+                    .select('_id fullName')
+                    .lean();
+            }
+            const staffName = resolvedEmployee?.fullName || rawName;
+            if (!staffName) {
+                return next(new types_js_1.AppError('Please choose or enter collection staff.', 400));
+            }
+            const parsedDate = scheduledDate ? new Date(scheduledDate) : new Date();
+            const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
             request.assignedCollector = {
-                staffId: collectorStaffId,
-                staffName: collectorStaffName,
-                scheduledDate: new Date(scheduledDate),
+                ...(resolvedEmployee?._id ? { staffId: resolvedEmployee._id } : {}),
+                staffName,
+                scheduledDate: safeDate,
                 timeSlot: timeSlot || 'Morning (10 AM - 1 PM)',
             };
             request.status = types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION;
             request.timeline.push({
                 status: types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
                 timestamp: new Date(),
-                note: `Collection assigned to ${collectorStaffName} for ${new Date(scheduledDate).toLocaleDateString()}. Notes: ${notes || 'None'}`,
+                note: `Collection assigned to ${staffName} for ${safeDate.toLocaleDateString()}. Notes: ${notes || 'None'}`,
                 updatedBy: req.admin?.fullName || 'Admin',
             });
             await request.save();

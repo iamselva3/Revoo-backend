@@ -17,6 +17,7 @@ router.put('/admin/employees/:id/access', auth_middleware_js_1.authenticateAdmin
 // Partner
 router.post('/login', rateLimiter_middleware_js_1.authLimiter, PartnerController_js_1.PartnerController.login);
 router.get('/me', auth_middleware_js_1.authenticatePartner, PartnerController_js_1.PartnerController.me);
+router.get('/assignments', auth_middleware_js_1.authenticatePartner, PartnerController_js_1.PartnerController.myAssignments);
 router.get('/checks', auth_middleware_js_1.authenticatePartner, PartnerController_js_1.PartnerController.myChecks);
 router.get('/requests/:ref', auth_middleware_js_1.authenticatePartner, PartnerController_js_1.PartnerController.getRequest);
 router.post('/requests/:ref/price', auth_middleware_js_1.authenticatePartner, PartnerController_js_1.PartnerController.price);

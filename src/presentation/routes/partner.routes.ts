@@ -18,6 +18,7 @@ router.put('/admin/employees/:id/access', authenticateAdmin, requireAdminRoles(A
 // Partner
 router.post('/login', authLimiter, PartnerController.login);
 router.get('/me', authenticatePartner, PartnerController.me);
+router.get('/assignments', authenticatePartner, PartnerController.myAssignments);
 router.get('/checks', authenticatePartner, PartnerController.myChecks);
 router.get('/requests/:ref', authenticatePartner, PartnerController.getRequest);
 router.post('/requests/:ref/price', authenticatePartner, PartnerController.price);
