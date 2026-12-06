@@ -29,14 +29,18 @@ const PAYOUT_METHODS = ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'];
 const TERMINAL_REQUEST_STATUSES = new Set([
     types_js_1.RequestStatus.PAYMENT_COMPLETED,
     types_js_1.RequestStatus.RETURNED,
-    types_js_1.RequestStatus.CANCELLED,
 ]);
 const COLLECTION_UPDATE_TARGETS = new Set([
+    types_js_1.RequestStatus.SUBMITTED,
     types_js_1.RequestStatus.UNDER_REVIEW,
     types_js_1.RequestStatus.COLLECTION_SCHEDULED,
     types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
     types_js_1.RequestStatus.COLLECTED,
     types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
+    types_js_1.RequestStatus.UNDER_INSPECTION,
+    types_js_1.RequestStatus.OFFER_ACCEPTED,
+    types_js_1.RequestStatus.OFFER_REJECTED,
+    types_js_1.RequestStatus.RETURN_INITIATED,
     types_js_1.RequestStatus.CANCELLED,
 ]);
 const ASSIGN_ALLOWED_FROM = new Set([
@@ -828,7 +832,10 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
-            if (request.status !== types_js_1.RequestStatus.OFFER_ACCEPTED && request.status !== types_js_1.RequestStatus.PAYMENT_PROCESSING) {
+            const doorstepAgreed = request.status === types_js_1.RequestStatus.COLLECTED && request.doorstepCheck?.outcome === 'AGREED';
+            if (request.status !== types_js_1.RequestStatus.OFFER_ACCEPTED &&
+                request.status !== types_js_1.RequestStatus.PAYMENT_PROCESSING &&
+                !doorstepAgreed) {
                 return next(new types_js_1.AppError(`Cannot record payment for request in status: ${request.status}`, 400));
             }
             const payAmount = Number(amount);
@@ -850,8 +857,11 @@ class BuybackRequestController {
             // Atomically claim the request before creating PaymentModel to block duplicate concurrent payouts
             const claimedRequest = await BuybackRequest_js_1.BuybackRequestModel.findOneAndUpdate({
                 _id: request._id,
-                status: { $in: [types_js_1.RequestStatus.OFFER_ACCEPTED, types_js_1.RequestStatus.PAYMENT_PROCESSING] },
-                $or: [{ paymentId: { $exists: false } }, { paymentId: null }],
+                $or: [
+                    { status: { $in: [types_js_1.RequestStatus.OFFER_ACCEPTED, types_js_1.RequestStatus.PAYMENT_PROCESSING] } },
+                    { status: types_js_1.RequestStatus.COLLECTED, 'doorstepCheck.outcome': 'AGREED' },
+                ],
+                $and: [{ $or: [{ paymentId: { $exists: false } }, { paymentId: null }] }],
             }, { $set: { status: types_js_1.RequestStatus.PAYMENT_PROCESSING } }, { new: true });
             if (!claimedRequest) {
                 return next(new types_js_1.AppError('Payment has already been recorded or is currently in progress.', 409));
@@ -860,7 +870,7 @@ class BuybackRequestController {
             try {
                 payment = await Payment_js_1.PaymentModel.create({
                     requestId: claimedRequest._id,
-                    offerId: claimedRequest.activeOfferId,
+                    ...(claimedRequest.activeOfferId ? { offerId: claimedRequest.activeOfferId } : {}),
                     amount: payAmount,
                     paymentMethod,
                     paymentReference: paymentReference.trim(),

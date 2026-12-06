@@ -3,7 +3,7 @@ import { PaymentMethod, PaymentStatus } from '../../../shared/types.js';
 
 export interface IPaymentDocument extends Document {
   requestId: Types.ObjectId;
-  offerId: Types.ObjectId;
+  offerId?: Types.ObjectId;
   amount: number;
   paymentMethod: PaymentMethod;
   paymentReference: string;
@@ -20,7 +20,7 @@ export interface IPaymentDocument extends Document {
 const PaymentSchema = new Schema<IPaymentDocument>(
   {
     requestId: { type: Schema.Types.ObjectId, ref: 'BuybackRequest', required: true, index: true },
-    offerId: { type: Schema.Types.ObjectId, ref: 'FinalOffer', required: true },
+    offerId: { type: Schema.Types.ObjectId, ref: 'FinalOffer' },
     amount: { type: Number, required: true },
     paymentMethod: { type: String, enum: Object.values(PaymentMethod), required: true },
     paymentReference: { type: String, required: true, trim: true },

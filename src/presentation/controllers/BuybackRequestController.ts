@@ -37,15 +37,19 @@ const PAYOUT_METHODS = ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'] as const;
 const TERMINAL_REQUEST_STATUSES = new Set<RequestStatus>([
   RequestStatus.PAYMENT_COMPLETED,
   RequestStatus.RETURNED,
-  RequestStatus.CANCELLED,
 ]);
 
 const COLLECTION_UPDATE_TARGETS = new Set<RequestStatus>([
+  RequestStatus.SUBMITTED,
   RequestStatus.UNDER_REVIEW,
   RequestStatus.COLLECTION_SCHEDULED,
   RequestStatus.ASSIGNED_FOR_COLLECTION,
   RequestStatus.COLLECTED,
   RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
+  RequestStatus.UNDER_INSPECTION,
+  RequestStatus.OFFER_ACCEPTED,
+  RequestStatus.OFFER_REJECTED,
+  RequestStatus.RETURN_INITIATED,
   RequestStatus.CANCELLED,
 ]);
 
@@ -942,7 +946,12 @@ export class BuybackRequestController {
       const request = await BuybackRequestModel.findById(id);
       if (!request) return next(new AppError('Request not found', 404));
 
-      if (request.status !== RequestStatus.OFFER_ACCEPTED && request.status !== RequestStatus.PAYMENT_PROCESSING) {
+      const doorstepAgreed = request.status === RequestStatus.COLLECTED && request.doorstepCheck?.outcome === 'AGREED';
+      if (
+        request.status !== RequestStatus.OFFER_ACCEPTED &&
+        request.status !== RequestStatus.PAYMENT_PROCESSING &&
+        !doorstepAgreed
+      ) {
         return next(new AppError(`Cannot record payment for request in status: ${request.status}`, 400));
       }
 
@@ -973,8 +982,11 @@ export class BuybackRequestController {
       const claimedRequest = await BuybackRequestModel.findOneAndUpdate(
         {
           _id: request._id,
-          status: { $in: [RequestStatus.OFFER_ACCEPTED, RequestStatus.PAYMENT_PROCESSING] },
-          $or: [{ paymentId: { $exists: false } }, { paymentId: null }],
+          $or: [
+            { status: { $in: [RequestStatus.OFFER_ACCEPTED, RequestStatus.PAYMENT_PROCESSING] } },
+            { status: RequestStatus.COLLECTED, 'doorstepCheck.outcome': 'AGREED' },
+          ],
+          $and: [{ $or: [{ paymentId: { $exists: false } }, { paymentId: null }] }],
         },
         { $set: { status: RequestStatus.PAYMENT_PROCESSING } },
         { new: true }
@@ -987,7 +999,7 @@ export class BuybackRequestController {
       try {
         payment = await PaymentModel.create({
           requestId: claimedRequest._id,
-          offerId: claimedRequest.activeOfferId,
+          ...(claimedRequest.activeOfferId ? { offerId: claimedRequest.activeOfferId } : {}),
           amount: payAmount,
           paymentMethod,
           paymentReference: paymentReference.trim(),

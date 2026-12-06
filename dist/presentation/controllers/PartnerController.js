@@ -283,10 +283,33 @@ class PartnerController {
                 photoUrls: cleanPhotoUrls(body.photoUrls),
                 notes,
             });
-            // Latest check on the request, for the admin's list. Only this field is written: the
-            // request's status and everything else stay as they are.
-            await BuybackRequest_js_1.BuybackRequestModel.updateOne({ _id: request._id }, {
+            // Keep indicative quote intact, set the resulting request status + timeline entry, and
+            // attach the latest doorstepCheck summary for the admin panel.
+            const nextStatus = outcome === 'AGREED'
+                ? types_js_1.RequestStatus.COLLECTED
+                : outcome === 'DECLINED'
+                    ? types_js_1.RequestStatus.OFFER_REJECTED
+                    : types_js_1.RequestStatus.CANCELLED;
+            const shouldAdvanceStatus = outcome === 'AGREED'
+                ? ![
+                    ...CLOSED_STATUSES,
+                    types_js_1.RequestStatus.COLLECTED,
+                    types_js_1.RequestStatus.RECEIVED_AT_INSPECTION_CENTRE,
+                    types_js_1.RequestStatus.UNDER_INSPECTION,
+                    types_js_1.RequestStatus.FINAL_OFFER_GENERATED,
+                    types_js_1.RequestStatus.AWAITING_CUSTOMER_DECISION,
+                    types_js_1.RequestStatus.OFFER_ACCEPTED,
+                    types_js_1.RequestStatus.PAYMENT_PROCESSING,
+                ].includes(request.status)
+                : !CLOSED_STATUSES.includes(request.status);
+            const timelineNote = outcome === 'AGREED'
+                ? `Verified & collected at doorstep by ${check.partnerName} (${check.partnerCode}) for ₹${check.finalAmount.toLocaleString('en-IN')}.`
+                : outcome === 'DECLINED'
+                    ? `Customer declined doorstep offer (₹${check.finalAmount.toLocaleString('en-IN')}) checked by ${check.partnerName} (${check.partnerCode}).`
+                    : `Pickup rejected / not buyable at doorstep: ${notBuyableReason} (${check.partnerName}).`;
+            const updateOps = {
                 $set: {
+                    ...(shouldAdvanceStatus ? { status: nextStatus } : {}),
                     doorstepCheck: {
                         checkId: check._id,
                         partnerName: check.partnerName,
@@ -297,7 +320,16 @@ class PartnerController {
                         checkedAt: check.createdAt,
                     },
                 },
-            });
+                $push: {
+                    timeline: {
+                        status: shouldAdvanceStatus ? nextStatus : request.status,
+                        timestamp: new Date(),
+                        note: timelineNote,
+                        updatedBy: `${check.partnerName} (Partner)`,
+                    },
+                },
+            };
+            await BuybackRequest_js_1.BuybackRequestModel.updateOne({ _id: request._id }, updateOps);
             // When the partner finalizes a purchase, invoice both the Genie team and the customer (seller).
             // Otherwise alert the team why the pickup did not go ahead.
             const checkObj = check.toObject();

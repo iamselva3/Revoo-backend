@@ -38,7 +38,7 @@ const mongoose_1 = __importStar(require("mongoose"));
 const types_js_1 = require("../../../shared/types.js");
 const PaymentSchema = new mongoose_1.Schema({
     requestId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'BuybackRequest', required: true, index: true },
-    offerId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'FinalOffer', required: true },
+    offerId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'FinalOffer' },
     amount: { type: Number, required: true },
     paymentMethod: { type: String, enum: Object.values(types_js_1.PaymentMethod), required: true },
     paymentReference: { type: String, required: true, trim: true },

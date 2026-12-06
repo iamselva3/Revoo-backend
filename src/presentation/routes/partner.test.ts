@@ -324,7 +324,7 @@ describe('Pickup partner app', () => {
       expect(badImei.status).toBe(400);
     });
 
-    test('saving a lower price: kept with the partner, the reason and the customer’s decision; the booking itself is untouched', async () => {
+    test('saving a lower price: moves booking to COLLECTED on AGREED while keeping the original quote intact', async () => {
       const before = await BuybackRequestModel.findById(requestId).lean();
       const res = await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({
         condition: { ...customerAnswers, touchGlassCondition: 'CRACKED_GLASS' },
@@ -342,9 +342,9 @@ describe('Pickup partner app', () => {
       expect(check.photoUrls).toEqual(['https://cdn.genie.test/uploads/requests/a.webp']);
 
       const after = await BuybackRequestModel.findById(requestId).lean();
-      expect(after!.status).toBe(before!.status);
+      expect(after!.status).toBe(RequestStatus.COLLECTED);
       expect(after!.indicativeEstimate.estimatedAmount).toBe(before!.indicativeEstimate.estimatedAmount);
-      expect(after!.timeline.length).toBe(before!.timeline.length);
+      expect(after!.timeline.length).toBe(before!.timeline.length + 1);
       expect(after!.doorstepCheck).toMatchObject({ partnerName: 'Karthik R', outcome: 'AGREED', difference: check.difference });
     });
 
@@ -495,6 +495,65 @@ describe('Pickup partner app', () => {
       const listAfterReset = await asAdmin(request(app).get('/api/v1/employees?q=Meena'));
       expect(listAfterReset.body.data[0].partnerPin).toBe('739205');
       partnerSpy.mockRestore();
+    });
+
+    test('partner DECLINED/NOT_BUYABLE updates request status to rejected/cancelled and admin can edit status or record doorstep payout', async () => {
+      const mkBooking = async () =>
+        request(app)
+          .post('/api/v1/requests')
+          .set('Authorization', `Bearer ${customerToken}`)
+          .send({
+            device: { brand: 'Apple', modelName: 'iPhone 15 Pro', modelId, variant: '256GB', variantId: variant256 },
+            modelId,
+            variantId: variant256,
+            conditions: customerAnswers,
+            pickupAddress: {
+              fullName: 'Selva Ganesh',
+              phone: '9845012345',
+              addressLine1: 'No. 42, North Mada Street',
+              city: 'Chennai',
+              state: 'Tamil Nadu',
+              pincode: '600040',
+            },
+          });
+
+      const bDeclined = await mkBooking();
+      const decRes = await asPartner(
+        request(app).post(`/api/v1/partner/requests/${bDeclined.body.data.requestNumber}/checks`)
+      ).send({ condition: customerAnswers, outcome: 'DECLINED' });
+      expect(decRes.status).toBe(201);
+      const afterDec = await BuybackRequestModel.findById(bDeclined.body.data._id).lean();
+      expect(afterDec!.status).toBe(RequestStatus.OFFER_REJECTED);
+
+      // Admin can change status to COLLECTED / ASSIGNED / UNDER_INSPECTION
+      const editRes = await asAdmin(
+        request(app).put(`/api/v1/requests/admin/${bDeclined.body.data._id}/collection-status`)
+      ).send({ status: RequestStatus.COLLECTED, notes: 'Customer agreed after follow-up call' });
+      expect(editRes.status).toBe(200);
+      expect(editRes.body.data.status).toBe(RequestStatus.COLLECTED);
+
+      const bNotBuyable = await mkBooking();
+      const nbRes = await asPartner(
+        request(app).post(`/api/v1/partner/requests/${bNotBuyable.body.data.requestNumber}/checks`)
+      ).send({ condition: customerAnswers, outcome: 'NOT_BUYABLE', notBuyableReason: 'Phone locked' });
+      expect(nbRes.status).toBe(201);
+      const afterNb = await BuybackRequestModel.findById(bNotBuyable.body.data._id).lean();
+      expect(afterNb!.status).toBe(RequestStatus.CANCELLED);
+
+      // Admin can record payout directly once partner finalized AGREED -> COLLECTED
+      const bAgreed = await mkBooking();
+      await asPartner(request(app).post(`/api/v1/partner/requests/${bAgreed.body.data.requestNumber}/checks`)).send({
+        condition: customerAnswers,
+        outcome: 'AGREED',
+      });
+      const payRes = await asAdmin(request(app).post(`/api/v1/requests/admin/${bAgreed.body.data._id}/payments`)).send({
+        amount: bAgreed.body.data.indicativeEstimate.estimatedAmount,
+        paymentMethod: 'UPI',
+        paymentReference: 'UPI/TEST/1001',
+      });
+      expect(payRes.status).toBe(201);
+      const afterPay = await BuybackRequestModel.findById(bAgreed.body.data._id).lean();
+      expect(afterPay!.status).toBe(RequestStatus.PAYMENT_COMPLETED);
     });
 
     test('switching access off signs the partner out at once', async () => {
