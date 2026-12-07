@@ -97,6 +97,13 @@ export const newPickupRequestAlert = (r: any): AdminAlert => {
   const uniqueWhen = when.filter((v, i) => when.indexOf(v) === i).join(' · ');
 
   return {
+    badge: 'NEW PICKUP',
+    highlight: {
+      label: 'Request Number',
+      value: r.requestNumber,
+      accentLabel: 'Quoted Price',
+      accentValue: amount,
+    },
     subject: `New pickup request ${r.requestNumber}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`,
     intro: 'A new pickup request has been submitted. Details below.',
     replyTo: r.customerDetails?.email,
@@ -123,6 +130,13 @@ export const newBuyOrderAlert = (o: any): AdminAlert => {
   const product = o.productName || deviceName(o.brand, '');
   const total = rupees(o.totalAmount);
   return {
+    badge: 'NEW BUY ORDER',
+    highlight: {
+      label: 'Order Number',
+      value: o.orderNumber,
+      accentLabel: 'Order Total',
+      accentValue: total,
+    },
     subject: `New Buy order ${o.orderNumber}: ${product}${total ? ` · ${total}` : ''}`,
     intro: 'A customer has placed an order in the Buy store. Details below.',
     replyTo: o.customerEmail,
@@ -145,6 +159,11 @@ export const newBuyOrderAlert = (o: any): AdminAlert => {
 };
 
 export const newEnquiryAlert = (e: any): AdminAlert => ({
+  badge: 'NEW ENQUIRY',
+  highlight: {
+    label: 'Ticket Number',
+    value: e.ticketNumber,
+  },
   subject: `New enquiry ${e.ticketNumber}: ${e.subject}`,
   intro: 'A new enquiry has been submitted on the website. Details below.',
   replyTo: e.email,
@@ -284,6 +303,13 @@ export const doorstepCheckAlert = (check: any, r: any): AdminAlert => {
   const change = diff < 0 ? `reduced by ${rupees(-diff)}` : diff > 0 ? `raised by ${rupees(diff)}` : 'unchanged';
   const changes = changeLines(check);
   return {
+    badge: diff < 0 ? 'PRICE REDUCED' : check.outcome !== 'AGREED' ? 'NOT COLLECTED' : 'PRICE ADJUSTED',
+    highlight: {
+      label: 'Request Number',
+      value: check.requestNumber,
+      accentLabel: 'Checked Price',
+      accentValue: rupees(check.finalAmount),
+    },
     subject: `Doorstep check ${check.requestNumber}: price ${change} by ${check.partnerName}`,
     intro:
       diff < 0
@@ -318,6 +344,13 @@ export const doorstepFinalizedInvoiceAdminAlert = (check: any, r: any): AdminAle
   const diff = Number(check.difference) || 0;
   const priceNote = diff === 0 ? 'Unchanged' : diff < 0 ? `Reduced by ${rupees(-diff)}` : `Raised by ${rupees(diff)}`;
   return {
+    badge: 'DEAL CLOSED BY PARTNER',
+    highlight: {
+      label: 'Invoice Number',
+      value: invoiceNo,
+      accentLabel: 'Finalized Amount',
+      accentValue: rupees(check.finalAmount),
+    },
     subject: `Deal closed by partner ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
     intro: 'A pickup partner has closed the deal at the doorstep (status: Received by Partner). Verify and mark as Collected in Admin to send the final invoice to the customer.',
     replyTo: r?.customerDetails?.email || undefined,
@@ -355,6 +388,13 @@ export const customerCollectedInvoiceEmail = (r: any): AdminAlert => {
   const sellerName = r?.customerDetails?.fullName?.trim();
   const displayDevice = [device, storage].filter(Boolean).join(' ');
   return {
+    badge: 'INVOICE READY · PDF',
+    highlight: {
+      label: 'Invoice Number',
+      value: invoiceNo,
+      accentLabel: 'Finalized Payout',
+      accentValue: rupees(amount),
+    },
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${r?.requestNumber || ''}): ${device} · ${rupees(amount)}`.trim(),
     intro: `Thank you for selling your ${displayDevice || 'device'} with Genie! Your device collection has been verified, and your official invoice (${invoiceNo}) is attached as a PDF below.`,
@@ -367,6 +407,9 @@ export const customerCollectedInvoiceEmail = (r: any): AdminAlert => {
       { label: 'Payout method', value: payout(r?.payoutDetails) },
       emailField('Need help? Support', config.email.from),
     ],
+    link: r?.requestNumber
+      ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(r.requestNumber)}` }
+      : undefined,
     footer: `Thank you for choosing Genie! · Support: ${config.email.from}`,
   };
 };
@@ -378,6 +421,13 @@ export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => 
   const sellerName = r?.customerDetails?.fullName?.trim();
   const displayDevice = [device, check.device?.checkedStorage].filter(Boolean).join(' ');
   return {
+    badge: 'INVOICE READY · PDF',
+    highlight: {
+      label: 'Invoice Number',
+      value: invoiceNo,
+      accentLabel: 'Finalized Payout',
+      accentValue: rupees(check.finalAmount),
+    },
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
     intro: `Thank you for selling your ${displayDevice || 'device'} with Genie! Your pickup has been verified and collected, and your official invoice (${invoiceNo}) is attached as a PDF below.`,
@@ -390,6 +440,9 @@ export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => 
       { label: 'Payout method', value: payout(r?.payoutDetails) },
       emailField('Need help? Support', config.email.from),
     ],
+    link: check.requestNumber
+      ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(check.requestNumber)}` }
+      : undefined,
     footer: `Thank you for choosing Genie! · Support: ${config.email.from}`,
   };
 };
@@ -453,6 +506,13 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
   const name = r.customerDetails?.fullName?.trim();
 
   return {
+    badge: 'PICKUP BOOKED',
+    highlight: {
+      label: 'Booking Reference',
+      value: r.requestNumber,
+      accentLabel: 'Estimated Payout',
+      accentValue: amount,
+    },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Pickup booking confirmed ${r.requestNumber}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`,
     intro: 'Thank you for booking a free doorstep pickup with Genie. Here are your booking details.',
@@ -467,6 +527,9 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
       { label: 'Submitted on', value: submittedAt(r.createdAt ? new Date(r.createdAt) : undefined) },
       emailField('Support email', config.email.from),
     ],
+    link: r.requestNumber
+      ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(r.requestNumber)}` }
+      : undefined,
     footer: `Sent by Genie · Support: ${config.email.from}`,
   };
 };
@@ -475,6 +538,11 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
 export const customerEnquiryConfirmationEmail = (e: any): AdminAlert => {
   const name = e.name?.trim();
   return {
+    badge: 'ENQUIRY RECEIVED',
+    highlight: {
+      label: 'Ticket Number',
+      value: e.ticketNumber,
+    },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `We received your enquiry ${e.ticketNumber}: ${e.subject}`,
     intro: 'Thank you for contacting Genie! Our team has received your enquiry and will respond shortly.',
@@ -496,6 +564,13 @@ export const customerOrderInvoiceEmail = (o: any): AdminAlert => {
   const total = rupees(o.totalAmount);
   const name = o.customerName?.trim();
   return {
+    badge: 'ORDER CONFIRMED',
+    highlight: {
+      label: 'Invoice Number',
+      value: o.invoiceNumber,
+      accentLabel: 'Total Amount',
+      accentValue: total,
+    },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Order invoice ${o.invoiceNumber} (${o.orderNumber}): ${product}${total ? ` · ${total}` : ''}`,
     intro: 'Thank you for ordering with Genie! Here is your order confirmation and invoice summary.',
@@ -523,6 +598,13 @@ export const payoutCompletedAdminAlert = (payment: any, r: any): AdminAlert => {
   const device = deviceName(r?.deviceDetails?.brandName, r?.deviceDetails?.modelName);
   const amount = rupees(payment.amount);
   return {
+    badge: 'PAYOUT INVOICE',
+    highlight: {
+      label: 'Request Number',
+      value: r?.requestNumber,
+      accentLabel: 'Paid Amount',
+      accentValue: amount,
+    },
     subject: `Payout invoice ${r?.requestNumber || ''}: ${device} · ${amount}`.trim(),
     intro: 'Payment for a completed device buyback has been recorded. Receipt details below.',
     replyTo: r?.customerDetails?.email || undefined,
@@ -549,6 +631,13 @@ export const customerPayoutInvoiceEmail = (payment: any, r: any): AdminAlert => 
   const name = r?.customerDetails?.fullName?.trim();
   const invoiceNo = saleInvoiceNumber(r?.requestNumber);
   return {
+    badge: 'PAID · PDF ATTACHED',
+    highlight: {
+      label: 'Invoice Number',
+      value: invoiceNo,
+      accentLabel: 'Amount Paid',
+      accentValue: amount,
+    },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Payment receipt ${r?.requestNumber || ''}: ${amount} paid for ${device}`.trim(),
     intro: `Thank you for choosing Genie! Your payout of ${amount || 'the finalized amount'} for your ${device || 'device'} has been completed. Please find your official invoice (${invoiceNo}) attached as a PDF below.`,
@@ -562,6 +651,9 @@ export const customerPayoutInvoiceEmail = (payment: any, r: any): AdminAlert => 
       { label: 'Paid on', value: submittedAt(payment.paidAt ? new Date(payment.paidAt) : undefined) },
       emailField('Support email', config.email.from),
     ],
+    link: r?.requestNumber
+      ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(r.requestNumber)}` }
+      : undefined,
     footer: `Sent by Genie · Support: ${config.email.from}`,
   };
 };
@@ -585,6 +677,13 @@ export const partnerAssignmentEmail = (
   const partnerPortalBase = `${config.adminAlerts.webUrl}/partner`;
 
   return {
+    badge: 'PICKUP ASSIGNED',
+    highlight: {
+      label: 'Partner Check Code',
+      value: r?.requestNumber,
+      accentLabel: 'Quoted Price',
+      accentValue: amount,
+    },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Pickup assigned ${r?.requestNumber || ''}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`.trim(),
     intro:
@@ -626,6 +725,13 @@ export const partnerCredentialsEmail = (
   const isReset = Boolean(opts?.isReset);
 
   return {
+    badge: isReset ? 'PIN RESET' : 'PARTNER ACCESS',
+    highlight: {
+      label: '6-Digit Partner PIN',
+      value: pin,
+      accentLabel: 'Partner ID',
+      accentValue: code,
+    },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: isReset
       ? `Your Genie Partner PIN was reset${code ? ` (${code})` : ''}`

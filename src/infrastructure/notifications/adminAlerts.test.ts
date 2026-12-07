@@ -91,10 +91,15 @@ describe('admin alert emails', () => {
   it('customer text is shown as text, never as HTML', () => {
     const html = adminAlertHtml(newEnquiryAlert({ ticketNumber: 'T-1', name: '<script>alert(1)</script>', email: 'a@b.co', subject: 'x"><img src=x>', message: 'line 1\nline 2' }));
     expect(html).not.toContain('<script>');
-    expect(html).not.toContain('<img');
+    expect(html).not.toContain('<img src=x');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&lt;img src=x&gt;');
     expect(html).toContain('line 1<br>line 2');
     expect(html).not.toContain('Phone'); // empty rows are left out
+    // Branded Genie header logo, colors & animations are rendered
+    expect(html).toContain('https://genietn.in/genie_emblem.png');
+    expect(html).toContain('@keyframes genieShimmer');
+    expect(html).toContain('#1A1033');
   });
 
   describe('emailAdmins', () => {
@@ -138,7 +143,17 @@ describe('admin alert emails', () => {
       expect(mail.to).toBe('selva@example.com');
       expect(mail.subject).toContain('GENIE-2026-1042');
       expect(mail.html).toContain('Hi Selva Ganesh');
+      expect(mail.html).toContain('https://genietn.in/genie_emblem.png');
+      expect(mail.html).toContain('https://genietn.in/track?id=GENIE-2026-1042');
+      expect(mail.html).not.toContain('admin.genietn.in');
       expect(mail.text).toContain('genietnsupportteam@gmail.com');
+
+      // Defensive guarantee: even if a customer/partner mail mistakenly had an admin link, it is stripped
+      const poisoned = { ...customerPickupConfirmationEmail(booking), link: { label: 'Open request in admin', url: 'https://admin.genietn.in/requests/123' } };
+      await NotificationService.emailCustomer('selva@example.com', poisoned);
+      const safeSent = sendMail.mock.calls[1][0];
+      expect(safeSent.html).not.toContain('admin.genietn.in');
+      expect(safeSent.text).not.toContain('admin.genietn.in');
     });
 
     it('emailPartner emails real addresses and skips blank, invalid or seeded @revoo.com placeholders', async () => {
@@ -161,6 +176,8 @@ describe('admin alert emails', () => {
       expect(sent.text).toContain('Partner ID: GENIE-TN-010');
       expect(sent.html).toContain('Hi Karthik Raja');
       expect(sent.html).toContain('https://genietn.in/partner?r=GENIE-2026-1042');
+      expect(sent.html).not.toContain('admin.genietn.in');
+      expect(sent.text).not.toContain('admin.genietn.in');
     });
 
     it('a mail-server failure is logged, never thrown', async () => {
