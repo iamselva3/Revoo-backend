@@ -16,6 +16,7 @@ router.post('/customer/refresh-token', AuthController.refreshCustomerToken);
 router.post('/customer/logout', AuthController.customerLogout);
 router.get('/customer/profile', authenticateCustomer, AuthController.getCustomerProfile);
 router.put('/customer/profile', authenticateCustomer, AuthController.updateCustomerProfile);
+router.delete('/customer/account', authenticateCustomer, AuthController.deleteCustomerAccount);
 router.get('/customer/referral', authenticateCustomer, AuthController.getCustomerReferral);
 
 // Admin Auth

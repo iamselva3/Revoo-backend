@@ -8,11 +8,11 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const crypto_1 = __importDefault(require("crypto"));
 const index_js_1 = require("../../config/index.js");
-/** A partner stays signed in for one working day, then signs in again with their PIN. */
-exports.PARTNER_SESSION_HOURS = 12;
+/** A partner stays signed in continuously until they sign out or Admin resets their PIN / disables access. */
+exports.PARTNER_SESSION_HOURS = 24 * 365;
 class TokenService {
     static generatePartnerToken(payload) {
-        return jsonwebtoken_1.default.sign(payload, index_js_1.config.jwt.accessSecret, { expiresIn: `${exports.PARTNER_SESSION_HOURS}h` });
+        return jsonwebtoken_1.default.sign(payload, index_js_1.config.jwt.accessSecret, { expiresIn: '365d' });
     }
     /**
      * @param sid Session id embedded in the refresh token, identifying the device/browser session

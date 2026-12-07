@@ -134,7 +134,7 @@ class PartnerController {
                 return next(new types_js_1.AppError('Enter your phone number and your 6-digit PIN.', 400));
             }
             const mobile = (0, contact_js_1.normalizeIndianMobile)(identifier);
-            const candidates = await Employee_js_1.EmployeeModel.find({ partnerAccessEnabled: true, status: { $ne: 'INACTIVE' } }).select('+partnerPinHash +partnerFailedAttempts +partnerLockedUntil');
+            const candidates = await Employee_js_1.EmployeeModel.find({ partnerAccessEnabled: true, status: { $ne: 'INACTIVE' } }).select('+partnerPinHash +partnerFailedAttempts +partnerLockedUntil +partnerTokenVersion');
             const upperId = identifier.toUpperCase();
             const altGenieId = upperId.replace(/^REV-/i, 'GENIE-');
             const employee = candidates.find((e) => mobile ? (0, contact_js_1.normalizeIndianMobile)(e.phone) === mobile : e.employeeCode === upperId || e.employeeCode === altGenieId);
@@ -164,6 +164,7 @@ class PartnerController {
                 fullName: employee.fullName,
                 employeeCode: employee.employeeCode,
                 type: 'PARTNER',
+                tv: employee.partnerTokenVersion ?? 0,
             });
             res.status(200).json({
                 success: true,
@@ -533,7 +534,12 @@ class PartnerController {
                 set.partnerPinHash = await tokenService_js_1.TokenService.hashPassword(pin);
                 set.partnerPinEncrypted = tokenService_js_1.TokenService.encryptPartnerPin(pin);
             }
-            await Employee_js_1.EmployeeModel.updateOne({ _id: employee._id }, { $set: set, $unset: { partnerLockedUntil: 1 } });
+            const updateOp = { $set: set, $unset: { partnerLockedUntil: 1 } };
+            // Revoke active partner tokens whenever Admin changes/resets the PIN or disables access.
+            if (pin || !enabled) {
+                updateOp.$inc = { partnerTokenVersion: 1 };
+            }
+            await Employee_js_1.EmployeeModel.updateOne({ _id: employee._id }, updateOp);
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
                 actorType: 'ADMIN',

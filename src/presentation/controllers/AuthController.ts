@@ -9,7 +9,7 @@ import { AdminUserModel } from '../../infrastructure/database/models/AdminUser.j
 import { OtpRecordModel } from '../../infrastructure/database/models/OtpRecord.js';
 import { BuybackRequestModel } from '../../infrastructure/database/models/BuybackRequest.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
-import { AppError, UserStatus } from '../../shared/types.js';
+import { AppError, RequestStatus, UserStatus } from '../../shared/types.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
 import { config } from '../../config/index.js';
@@ -637,7 +637,7 @@ export class AuthController {
           pointsValueInInr: user.referralPoints || 500,
           referredCount: user.referredCount || 0,
           bonusPerReferral: 500,
-          shareText: `Hey! Sell or buy certified smartphones on REVOO with highest valuation and instant UPI payout. Use my referral code ${user.referralCode} to get ₹500 extra bonus! Download: https://revoo.in/app`,
+          shareText: `Hey! Sell or buy certified smartphones on Genie with highest valuation and instant UPI payout. Use my referral code ${user.referralCode} to get ₹500 extra bonus! Visit: https://genietn.in`,
         },
       });
     } catch (err) {
@@ -694,6 +694,82 @@ export class AuthController {
           referralCode: user.referralCode,
           createdAt: user.createdAt,
         },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/auth/customer/account
+   * Permanently deletes the signed-in customer's account, sessions and OTP records (Play Store requirement),
+   * while cancelling pending uncollected pickups and stripping personal contact PII from retained records.
+   */
+  public static async deleteCustomerAccount(req: AuthenticatedCustomerRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.id;
+      const user = await UserModel.findById(userId);
+      if (!user) return next(new AppError('User not found', 404));
+
+      const destinations: string[] = [];
+      if (user.email) destinations.push(user.email.toLowerCase().trim());
+      if (user.phone) destinations.push(...phoneLookupCandidates(user.phone));
+
+      await Promise.all([
+        destinations.length > 0 ? OtpRecordModel.deleteMany({ destination: { $in: destinations } }) : Promise.resolve(),
+        BuybackRequestModel.updateMany(
+          {
+            userId: user._id,
+            status: {
+              $in: [
+                RequestStatus.SUBMITTED,
+                RequestStatus.UNDER_REVIEW,
+                RequestStatus.COLLECTION_SCHEDULED,
+                RequestStatus.ASSIGNED_FOR_COLLECTION,
+              ],
+            },
+          },
+          {
+            $set: { status: RequestStatus.CANCELLED },
+            $push: {
+              timeline: {
+                status: RequestStatus.CANCELLED,
+                timestamp: new Date(),
+                note: 'Pickup cancelled because customer deleted their Genie account.',
+                updatedBy: 'Customer',
+              },
+            },
+          }
+        ),
+        BuybackRequestModel.updateMany(
+          { userId: user._id },
+          {
+            $set: {
+              'customerDetails.fullName': 'Deleted User',
+              'customerDetails.phone': 'DELETED',
+            },
+            $unset: {
+              'customerDetails.email': 1,
+              'customerDetails.alternatePhone': 1,
+            },
+          }
+        ),
+        logAuditEvent({
+          req,
+          actorType: 'CUSTOMER',
+          actorId: user._id.toString(),
+          actorEmail: user.email,
+          action: 'DELETE_CUSTOMER_ACCOUNT',
+          resourceType: 'User',
+          resourceId: user._id.toString(),
+        }),
+      ]);
+
+      await UserModel.findByIdAndDelete(user._id);
+
+      res.status(200).json({
+        success: true,
+        message: 'Your account and personal details have been deleted.',
       });
     } catch (err) {
       next(err);

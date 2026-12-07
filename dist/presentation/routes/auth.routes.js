@@ -16,6 +16,7 @@ router.post('/customer/refresh-token', AuthController_js_1.AuthController.refres
 router.post('/customer/logout', AuthController_js_1.AuthController.customerLogout);
 router.get('/customer/profile', auth_middleware_js_1.authenticateCustomer, AuthController_js_1.AuthController.getCustomerProfile);
 router.put('/customer/profile', auth_middleware_js_1.authenticateCustomer, AuthController_js_1.AuthController.updateCustomerProfile);
+router.delete('/customer/account', auth_middleware_js_1.authenticateCustomer, AuthController_js_1.AuthController.deleteCustomerAccount);
 router.get('/customer/referral', auth_middleware_js_1.authenticateCustomer, AuthController_js_1.AuthController.getCustomerReferral);
 // Admin Auth
 router.post('/admin/login', rateLimiter_middleware_js_1.authLimiter, AuthController_js_1.AuthController.adminLogin);

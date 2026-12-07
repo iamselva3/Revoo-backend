@@ -140,7 +140,7 @@ export class PartnerController {
       }
       const mobile = normalizeIndianMobile(identifier);
       const candidates = await EmployeeModel.find({ partnerAccessEnabled: true, status: { $ne: 'INACTIVE' } }).select(
-        '+partnerPinHash +partnerFailedAttempts +partnerLockedUntil'
+        '+partnerPinHash +partnerFailedAttempts +partnerLockedUntil +partnerTokenVersion'
       );
       const upperId = identifier.toUpperCase();
       const altGenieId = upperId.replace(/^REV-/i, 'GENIE-');
@@ -188,6 +188,7 @@ export class PartnerController {
         fullName: employee.fullName,
         employeeCode: employee.employeeCode,
         type: 'PARTNER',
+        tv: employee.partnerTokenVersion ?? 0,
       });
       res.status(200).json({
         success: true,
@@ -558,7 +559,12 @@ export class PartnerController {
         set.partnerPinHash = await TokenService.hashPassword(pin);
         set.partnerPinEncrypted = TokenService.encryptPartnerPin(pin);
       }
-      await EmployeeModel.updateOne({ _id: employee._id }, { $set: set, $unset: { partnerLockedUntil: 1 } });
+      const updateOp: any = { $set: set, $unset: { partnerLockedUntil: 1 } };
+      // Revoke active partner tokens whenever Admin changes/resets the PIN or disables access.
+      if (pin || !enabled) {
+        updateOp.$inc = { partnerTokenVersion: 1 };
+      }
+      await EmployeeModel.updateOne({ _id: employee._id }, updateOp);
 
       await logAuditEvent({
         req,

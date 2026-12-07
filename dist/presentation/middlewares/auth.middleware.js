@@ -90,9 +90,12 @@ const authenticatePartner = async (req, res, next) => {
         if (decoded.type !== 'PARTNER') {
             return next(new types_js_1.AppError('Please sign in to the partner app.', 403));
         }
-        const employee = await Employee_js_1.EmployeeModel.findById(decoded.employeeId);
+        const employee = await Employee_js_1.EmployeeModel.findById(decoded.employeeId).select('+partnerTokenVersion');
         if (!employee || !employee.partnerAccessEnabled || employee.status === 'INACTIVE') {
             return next(new types_js_1.AppError('Your partner access is switched off. Please contact the Genie team.', 401));
+        }
+        if (typeof decoded.tv === 'number' && decoded.tv !== (employee.partnerTokenVersion ?? 0)) {
+            return next(new types_js_1.AppError('Your partner PIN was updated by admin. Please sign in with your new code.', 401));
         }
         req.partner = { ...decoded, id: employee._id.toString(), fullName: employee.fullName, phone: employee.phone };
         next();

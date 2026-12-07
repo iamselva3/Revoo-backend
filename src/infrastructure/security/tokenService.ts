@@ -25,14 +25,15 @@ export interface PartnerTokenPayload {
   fullName: string;
   employeeCode: string;
   type: 'PARTNER';
+  tv?: number;
 }
 
-/** A partner stays signed in for one working day, then signs in again with their PIN. */
-export const PARTNER_SESSION_HOURS = 12;
+/** A partner stays signed in continuously until they sign out or Admin resets their PIN / disables access. */
+export const PARTNER_SESSION_HOURS = 24 * 365;
 
 export class TokenService {
   public static generatePartnerToken(payload: PartnerTokenPayload): string {
-    return jwt.sign(payload, config.jwt.accessSecret, { expiresIn: `${PARTNER_SESSION_HOURS}h` as any });
+    return jwt.sign(payload, config.jwt.accessSecret, { expiresIn: '365d' as any });
   }
 
   /**

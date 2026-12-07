@@ -21,6 +21,7 @@ export interface IEmployeeDocument extends Document {
   partnerFailedAttempts?: number;
   partnerLockedUntil?: Date;
   partnerLastLoginAt?: Date;
+  partnerTokenVersion?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -59,6 +60,7 @@ const EmployeeSchema = new Schema<IEmployeeDocument>(
     partnerFailedAttempts: { type: Number, default: 0, select: false },
     partnerLockedUntil: { type: Date, select: false },
     partnerLastLoginAt: { type: Date },
+    partnerTokenVersion: { type: Number, default: 0, select: false },
   },
   { timestamps: true }
 );

@@ -68,6 +68,7 @@ const EmployeeSchema = new mongoose_1.Schema({
     partnerFailedAttempts: { type: Number, default: 0, select: false },
     partnerLockedUntil: { type: Date, select: false },
     partnerLastLoginAt: { type: Date },
+    partnerTokenVersion: { type: Number, default: 0, select: false },
 }, { timestamps: true });
 EmployeeSchema.index({ district: 1, status: 1 });
 EmployeeSchema.index({ assignedPincodes: 1 });

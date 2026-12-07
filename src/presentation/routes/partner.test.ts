@@ -502,6 +502,22 @@ describe('Pickup partner app', () => {
 
       const listAfterReset = await asAdmin(request(app).get('/api/v1/employees?q=Meena'));
       expect(listAfterReset.body.data[0].partnerPin).toBe('739205');
+
+      // Resetting the PIN immediately invalidates previous partner session tokens
+      const staleCheck = await request(app)
+        .get('/api/v1/partner/me')
+        .set('Authorization', `Bearer ${loginOk.body.data.token}`);
+      expect(staleCheck.status).toBe(401);
+
+      const newLogin = await request(app).post('/api/v1/partner/login').send({
+        phone: '9884012345',
+        pin: '739205',
+      });
+      expect(newLogin.status).toBe(200);
+      const freshCheck = await request(app)
+        .get('/api/v1/partner/me')
+        .set('Authorization', `Bearer ${newLogin.body.data.token}`);
+      expect(freshCheck.status).toBe(200);
       partnerSpy.mockRestore();
     });
 

@@ -582,7 +582,7 @@ class AuthController {
                     pointsValueInInr: user.referralPoints || 500,
                     referredCount: user.referredCount || 0,
                     bonusPerReferral: 500,
-                    shareText: `Hey! Sell or buy certified smartphones on REVOO with highest valuation and instant UPI payout. Use my referral code ${user.referralCode} to get ₹500 extra bonus! Download: https://revoo.in/app`,
+                    shareText: `Hey! Sell or buy certified smartphones on Genie with highest valuation and instant UPI payout. Use my referral code ${user.referralCode} to get ₹500 extra bonus! Visit: https://genietn.in`,
                 },
             });
         }
@@ -636,6 +636,75 @@ class AuthController {
                     referralCode: user.referralCode,
                     createdAt: user.createdAt,
                 },
+            });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
+    /**
+     * DELETE /api/v1/auth/customer/account
+     * Permanently deletes the signed-in customer's account, sessions and OTP records (Play Store requirement),
+     * while cancelling pending uncollected pickups and stripping personal contact PII from retained records.
+     */
+    static async deleteCustomerAccount(req, res, next) {
+        try {
+            const userId = req.user?.id;
+            const user = await User_js_1.UserModel.findById(userId);
+            if (!user)
+                return next(new types_js_1.AppError('User not found', 404));
+            const destinations = [];
+            if (user.email)
+                destinations.push(user.email.toLowerCase().trim());
+            if (user.phone)
+                destinations.push(...(0, contact_js_1.phoneLookupCandidates)(user.phone));
+            await Promise.all([
+                destinations.length > 0 ? OtpRecord_js_1.OtpRecordModel.deleteMany({ destination: { $in: destinations } }) : Promise.resolve(),
+                BuybackRequest_js_1.BuybackRequestModel.updateMany({
+                    userId: user._id,
+                    status: {
+                        $in: [
+                            types_js_1.RequestStatus.SUBMITTED,
+                            types_js_1.RequestStatus.UNDER_REVIEW,
+                            types_js_1.RequestStatus.COLLECTION_SCHEDULED,
+                            types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
+                        ],
+                    },
+                }, {
+                    $set: { status: types_js_1.RequestStatus.CANCELLED },
+                    $push: {
+                        timeline: {
+                            status: types_js_1.RequestStatus.CANCELLED,
+                            timestamp: new Date(),
+                            note: 'Pickup cancelled because customer deleted their Genie account.',
+                            updatedBy: 'Customer',
+                        },
+                    },
+                }),
+                BuybackRequest_js_1.BuybackRequestModel.updateMany({ userId: user._id }, {
+                    $set: {
+                        'customerDetails.fullName': 'Deleted User',
+                        'customerDetails.phone': 'DELETED',
+                    },
+                    $unset: {
+                        'customerDetails.email': 1,
+                        'customerDetails.alternatePhone': 1,
+                    },
+                }),
+                (0, audit_middleware_js_1.logAuditEvent)({
+                    req,
+                    actorType: 'CUSTOMER',
+                    actorId: user._id.toString(),
+                    actorEmail: user.email,
+                    action: 'DELETE_CUSTOMER_ACCOUNT',
+                    resourceType: 'User',
+                    resourceId: user._id.toString(),
+                }),
+            ]);
+            await User_js_1.UserModel.findByIdAndDelete(user._id);
+            res.status(200).json({
+                success: true,
+                message: 'Your account and personal details have been deleted.',
             });
         }
         catch (err) {

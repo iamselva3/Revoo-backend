@@ -706,6 +706,38 @@ describe('REVOO Backend Integration Tests', () => {
         .send({ phone: '9845012345' });
       expect(res.status).toBe(409);
     });
+
+    test('DELETE /api/v1/auth/customer/account deletes the user, scrubs PII and cancels pending pickups', async () => {
+      const signupRes = await request(app)
+        .post('/api/v1/auth/customer/signup')
+        .send({ fullName: 'Delete Me', identifier: 'deleteme@genietn.in', password: 'SecurePassword123!' });
+      expect(signupRes.status).toBe(201);
+      const token = signupRes.body.data.tokens.accessToken as string;
+      const userId = signupRes.body.data.user.id as string;
+
+      const bookingRes = await request(app)
+        .post('/api/v1/requests')
+        .set('Authorization', `Bearer ${token}`)
+        .send(webBooking({ pickupAddress: { fullName: 'Delete Me', phone: '9845099887', addressLine1: '10 Main Rd', city: 'Chennai', state: 'Tamil Nadu', pincode: '600040' } }));
+      expect(bookingRes.status).toBe(201);
+      const reqId = bookingRes.body.data._id;
+
+      const delRes = await request(app)
+        .delete('/api/v1/auth/customer/account')
+        .set('Authorization', `Bearer ${token}`);
+      expect(delRes.status).toBe(200);
+      expect(delRes.body.success).toBe(true);
+
+      const { UserModel } = await import('../../infrastructure/database/models/User.js');
+      const { BuybackRequestModel } = await import('../../infrastructure/database/models/BuybackRequest.js');
+      const deletedUser = await UserModel.findById(userId);
+      expect(deletedUser).toBeNull();
+
+      const updatedReq = await BuybackRequestModel.findById(reqId);
+      expect(updatedReq?.status).toBe('CANCELLED');
+      expect(updatedReq?.customerDetails.fullName).toBe('Deleted User');
+      expect(updatedReq?.customerDetails.phone).toBe('DELETED');
+    });
   });
 
   describe('Team emails for enquiries and Buy orders', () => {
