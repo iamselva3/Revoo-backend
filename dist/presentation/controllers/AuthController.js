@@ -84,7 +84,7 @@ class AuthController {
                 resendAvailableAt,
                 isUsed: false,
             });
-            // Dispatch through NotificationService (nodemailer for EMAIL)
+            // Dispatch through NotificationService (Resend for EMAIL)
             const dispatchResult = await NotificationService_js_1.NotificationService.sendOtp(normalizedDest, channel, otp, 5);
             if (!dispatchResult.success) {
                 // Don't leave an undeliverable code blocking the resend cooldown

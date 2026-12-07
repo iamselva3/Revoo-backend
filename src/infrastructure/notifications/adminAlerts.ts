@@ -398,19 +398,19 @@ export const customerCollectedInvoiceEmail = (r: any): AdminAlert => {
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${r?.requestNumber || ''}): ${device} · ${rupees(amount)}`.trim(),
     intro: `Thank you for selling your ${displayDevice || 'device'} with Genie! Your device collection has been verified, and your official invoice (${invoiceNo}) is attached as a PDF below.`,
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
       { label: 'Request number', value: r?.requestNumber },
       { label: 'Device', value: [device, storage].filter(Boolean).join(' · ') },
       { label: 'Finalized payout amount', value: rupees(amount) },
       { label: 'Payout method', value: payout(r?.payoutDetails) },
-      emailField('Need help? Support', config.email.from),
+      emailField('Need help? Support', config.email.supportEmail),
     ],
     link: r?.requestNumber
       ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(r.requestNumber)}` }
       : undefined,
-    footer: `Thank you for choosing Genie! · Support: ${config.email.from}`,
+    footer: `Thank you for choosing Genie! · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -431,19 +431,19 @@ export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => 
     greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
     subject: `Your Genie invoice ${invoiceNo} (${check.requestNumber}): ${device} · ${rupees(check.finalAmount)}`,
     intro: `Thank you for selling your ${displayDevice || 'device'} with Genie! Your pickup has been verified and collected, and your official invoice (${invoiceNo}) is attached as a PDF below.`,
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Invoice number', value: invoiceNo },
       { label: 'Request number', value: check.requestNumber },
       { label: 'Device', value: [device, check.device?.checkedStorage].filter(Boolean).join(' · ') },
       { label: 'Finalized payout amount', value: rupees(check.finalAmount) },
       { label: 'Payout method', value: payout(r?.payoutDetails) },
-      emailField('Need help? Support', config.email.from),
+      emailField('Need help? Support', config.email.supportEmail),
     ],
     link: check.requestNumber
       ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(check.requestNumber)}` }
       : undefined,
-    footer: `Thank you for choosing Genie! · Support: ${config.email.from}`,
+    footer: `Thank you for choosing Genie! · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -516,7 +516,7 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Pickup booking confirmed ${r.requestNumber}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`,
     intro: 'Thank you for booking a free doorstep pickup with Genie. Here are your booking details.',
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Request number', value: r.requestNumber },
       { label: 'Device', value: [device, storage].filter(Boolean).join(' · ') },
@@ -525,12 +525,12 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
       { label: 'Pickup address', value: address },
       { label: 'Payout preference', value: payout(r.payoutDetails) },
       { label: 'Submitted on', value: submittedAt(r.createdAt ? new Date(r.createdAt) : undefined) },
-      emailField('Support email', config.email.from),
+      emailField('Support email', config.email.supportEmail),
     ],
     link: r.requestNumber
       ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(r.requestNumber)}` }
       : undefined,
-    footer: `Sent by Genie · Support: ${config.email.from}`,
+    footer: `Sent by Genie · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -546,15 +546,15 @@ export const customerEnquiryConfirmationEmail = (e: any): AdminAlert => {
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `We received your enquiry ${e.ticketNumber}: ${e.subject}`,
     intro: 'Thank you for contacting Genie! Our team has received your enquiry and will respond shortly.',
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Ticket number', value: e.ticketNumber },
       { label: 'Subject', value: e.subject },
       { label: 'Message', value: e.message },
       { label: 'Submitted on', value: submittedAt(e.createdAt ? new Date(e.createdAt) : undefined) },
-      emailField('Support email', config.email.from),
+      emailField('Support email', config.email.supportEmail),
     ],
-    footer: `Sent by Genie · Support: ${config.email.from}`,
+    footer: `Sent by Genie · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -574,7 +574,7 @@ export const customerOrderInvoiceEmail = (o: any): AdminAlert => {
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Order invoice ${o.invoiceNumber} (${o.orderNumber}): ${product}${total ? ` · ${total}` : ''}`,
     intro: 'Thank you for ordering with Genie! Here is your order confirmation and invoice summary.',
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Invoice number', value: o.invoiceNumber },
       { label: 'Order number', value: o.orderNumber },
@@ -587,9 +587,9 @@ export const customerOrderInvoiceEmail = (o: any): AdminAlert => {
       { label: 'Delivery address', value: [o.shippingAddress, o.addressTag ? `(${o.addressTag})` : ''].filter(Boolean).join(' ') },
       { label: 'Status', value: o.status || 'CONFIRMED' },
       { label: 'Order date', value: submittedAt(o.createdAt ? new Date(o.createdAt) : undefined) },
-      emailField('Support email', config.email.from),
+      emailField('Support email', config.email.supportEmail),
     ],
-    footer: `Sent by Genie · Support: ${config.email.from}`,
+    footer: `Sent by Genie · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -641,7 +641,7 @@ export const customerPayoutInvoiceEmail = (payment: any, r: any): AdminAlert => 
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Payment receipt ${r?.requestNumber || ''}: ${amount} paid for ${device}`.trim(),
     intro: `Thank you for choosing Genie! Your payout of ${amount || 'the finalized amount'} for your ${device || 'device'} has been completed. Please find your official invoice (${invoiceNo}) attached as a PDF below.`,
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Payment reference', value: payment.paymentReference },
       { label: 'Request number', value: r?.requestNumber },
@@ -649,12 +649,12 @@ export const customerPayoutInvoiceEmail = (payment: any, r: any): AdminAlert => 
       { label: 'Amount paid', value: amount },
       { label: 'Payment method', value: payment.paymentMethod },
       { label: 'Paid on', value: submittedAt(payment.paidAt ? new Date(payment.paidAt) : undefined) },
-      emailField('Support email', config.email.from),
+      emailField('Support email', config.email.supportEmail),
     ],
     link: r?.requestNumber
       ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(r.requestNumber)}` }
       : undefined,
-    footer: `Sent by Genie · Support: ${config.email.from}`,
+    footer: `Sent by Genie · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -688,7 +688,7 @@ export const partnerAssignmentEmail = (
     subject: `Pickup assigned ${r?.requestNumber || ''}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`.trim(),
     intro:
       'You have been assigned a doorstep device pickup on Genie. Enter the booking code below in the Partner App (or tap Open in Partner App) to view and complete the doorstep check.',
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Partner check code', value: r?.requestNumber },
       { label: 'Partner ID', value: employee?.employeeCode },
@@ -704,12 +704,12 @@ export const partnerAssignmentEmail = (
       { label: 'Payout mode', value: payout(r?.payoutDetails) },
       { label: 'Admin notes', value: opts?.notes?.trim() || undefined },
       { label: 'Assigned by', value: opts?.assignedBy?.trim() || undefined },
-      emailField('Support email', config.email.from),
+      emailField('Support email', config.email.supportEmail),
     ],
     link: r?.requestNumber
       ? { label: 'Open in Partner App', url: `${partnerPortalBase}?r=${encodeURIComponent(r.requestNumber)}` }
       : undefined,
-    footer: `Genie Partner Portal: ${partnerPortalBase} · Support: ${config.email.from}`,
+    footer: `Genie Partner Portal: ${partnerPortalBase} · Support: ${config.email.supportEmail}`,
   };
 };
 
@@ -739,14 +739,14 @@ export const partnerCredentialsEmail = (
     intro: isReset
       ? 'Your 6-digit Genie Partner App passcode has been reset by the admin team. Use your updated details below to sign in.'
       : 'Your Genie Pickup Partner account has been created. Use the Partner ID, phone number and 6-digit passcode below to sign in to the Partner App.',
-    replyTo: config.email.from,
+    replyTo: config.email.supportEmail,
     fields: [
       { label: 'Partner ID', value: code },
       phoneField('Login phone', employee?.phone),
       { label: '6-digit PIN', value: pin },
-      emailField('Support email', config.email.from),
+      emailField('Support email', config.email.supportEmail),
     ],
     link: { label: 'Open Partner App', url: partnerPortalUrl },
-    footer: `Genie Partner Portal: ${partnerPortalUrl} · Support: ${config.email.from}`,
+    footer: `Genie Partner Portal: ${partnerPortalUrl} · Support: ${config.email.supportEmail}`,
   };
 };

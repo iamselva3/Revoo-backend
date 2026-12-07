@@ -102,14 +102,14 @@ describe('admin alert emails', () => {
     expect(html).toContain('#1A1033');
   });
 
-  describe('emailAdmins', () => {
+  describe('Resend delivery & notification emails', () => {
     const env = process.env.NODE_ENV;
-    let sendMail: jest.Mock;
+    let resendSend: jest.Mock;
 
     beforeEach(() => {
-      sendMail = jest.fn().mockResolvedValue({});
+      resendSend = jest.fn().mockResolvedValue({ data: { id: 're_test_123' }, error: null });
       jest.spyOn(NotificationService, 'isEmailConfigured').mockReturnValue(true);
-      jest.spyOn(NotificationService as any, 'getMailTransporter').mockReturnValue({ sendMail });
+      jest.spyOn(NotificationService as any, 'getResendClient').mockReturnValue({ emails: { send: resendSend } });
     });
     afterEach(() => {
       process.env.NODE_ENV = env;
@@ -118,14 +118,30 @@ describe('admin alert emails', () => {
 
     it('never mails the real inbox from the test suite', async () => {
       expect(await NotificationService.emailAdmins(newPickupRequestAlert(booking))).toBe(false);
-      expect(sendMail).not.toHaveBeenCalled();
+      expect(resendSend).not.toHaveBeenCalled();
     });
 
-    it('sends to genietnsupportteam@gmail.com with Reply going to the customer', async () => {
+    it('uses RESEND_API_KEY placeholder detection for isEmailConfigured', () => {
+      jest.restoreAllMocks();
+      const origKey = config.email.resendApiKey;
+      try {
+        config.email.resendApiKey = '';
+        expect(NotificationService.isEmailConfigured()).toBe(false);
+        config.email.resendApiKey = 'dummy';
+        expect(NotificationService.isEmailConfigured()).toBe(false);
+        config.email.resendApiKey = 're_live_example_key';
+        expect(NotificationService.isEmailConfigured()).toBe(true);
+      } finally {
+        config.email.resendApiKey = origKey;
+      }
+    });
+
+    it('sends from Genie <noreply@genietn.in> to admin notify emails with Reply going to the customer', async () => {
       process.env.NODE_ENV = 'production';
       expect(await NotificationService.emailAdmins(newPickupRequestAlert(booking))).toBe(true);
-      const mail = sendMail.mock.calls[0][0];
-      expect(mail.to).toBe('genietnsupportteam@gmail.com');
+      const mail = resendSend.mock.calls[0][0];
+      expect(mail.from).toBe('"Genie" <noreply@genietn.in>');
+      expect(mail.to).toEqual(['genietnsupportteam@gmail.com']);
       expect(mail.replyTo).toBe('selva@example.com');
       expect(mail.subject).toContain('GENIE-2026-1042');
       expect(mail.html).toContain('Open request in admin');
@@ -136,11 +152,13 @@ describe('admin alert emails', () => {
       process.env.NODE_ENV = 'production';
       expect(await NotificationService.emailCustomer('', customerPickupConfirmationEmail(booking))).toBe(false);
       expect(await NotificationService.emailCustomer('not-an-email', customerPickupConfirmationEmail(booking))).toBe(false);
-      expect(sendMail).not.toHaveBeenCalled();
+      expect(resendSend).not.toHaveBeenCalled();
 
       expect(await NotificationService.emailCustomer('selva@example.com', customerPickupConfirmationEmail(booking))).toBe(true);
-      const mail = sendMail.mock.calls[0][0];
-      expect(mail.to).toBe('selva@example.com');
+      const mail = resendSend.mock.calls[0][0];
+      expect(mail.from).toBe('"Genie" <noreply@genietn.in>');
+      expect(mail.to).toEqual(['selva@example.com']);
+      expect(mail.replyTo).toBe('genietnsupportteam@gmail.com');
       expect(mail.subject).toContain('GENIE-2026-1042');
       expect(mail.html).toContain('Hi Selva Ganesh');
       expect(mail.html).toContain('https://genietn.in/genie_emblem.png');
@@ -151,7 +169,7 @@ describe('admin alert emails', () => {
       // Defensive guarantee: even if a customer/partner mail mistakenly had an admin link, it is stripped
       const poisoned = { ...customerPickupConfirmationEmail(booking), link: { label: 'Open request in admin', url: 'https://admin.genietn.in/requests/123' } };
       await NotificationService.emailCustomer('selva@example.com', poisoned);
-      const safeSent = sendMail.mock.calls[1][0];
+      const safeSent = resendSend.mock.calls[1][0];
       expect(safeSent.html).not.toContain('admin.genietn.in');
       expect(safeSent.text).not.toContain('admin.genietn.in');
     });
@@ -166,11 +184,11 @@ describe('admin alert emails', () => {
       expect(await NotificationService.emailPartner('', mail)).toBe(false);
       expect(await NotificationService.emailPartner('not-an-email', mail)).toBe(false);
       expect(await NotificationService.emailPartner('karthik.raja@revoo.com', mail)).toBe(false);
-      expect(sendMail).not.toHaveBeenCalled();
+      expect(resendSend).not.toHaveBeenCalled();
 
       expect(await NotificationService.emailPartner('karthik@genietn.in', mail)).toBe(true);
-      const sent = sendMail.mock.calls[0][0];
-      expect(sent.to).toBe('karthik@genietn.in');
+      const sent = resendSend.mock.calls[0][0];
+      expect(sent.to).toEqual(['karthik@genietn.in']);
       expect(sent.subject).toContain('GENIE-2026-1042');
       expect(sent.text).toContain('Partner check code: GENIE-2026-1042');
       expect(sent.text).toContain('Partner ID: GENIE-TN-010');
@@ -180,57 +198,63 @@ describe('admin alert emails', () => {
       expect(sent.text).not.toContain('admin.genietn.in');
     });
 
-    it('a mail-server failure is logged, never thrown', async () => {
+    it('Resend SDK errors and network exceptions are logged, never thrown', async () => {
       process.env.NODE_ENV = 'production';
-      sendMail.mockRejectedValue(new Error('SMTP down'));
       const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-      await expect(NotificationService.emailAdmins(newEnquiryAlert({ ticketNumber: 'T', name: 'n', email: 'e@x.co', subject: 's', message: 'm' }))).resolves.toBe(false);
-      expect(log).toHaveBeenCalled();
+
+      resendSend.mockResolvedValueOnce({ data: null, error: { message: 'Invalid domain', name: 'validation_error' } });
+      await expect(
+        NotificationService.emailAdmins(newEnquiryAlert({ ticketNumber: 'T', name: 'n', email: 'e@x.co', subject: 's', message: 'm' }))
+      ).resolves.toBe(false);
+
+      resendSend.mockRejectedValueOnce(new Error('Network timeout'));
+      await expect(
+        NotificationService.emailCustomer('selva@example.com', customerPickupConfirmationEmail(booking))
+      ).resolves.toBe(false);
+
+      expect(log).toHaveBeenCalledTimes(2);
     });
 
-    it('sends mail over HTTPS when EMAIL_WEBHOOK_URL is configured (Google Apps Script relay)', async () => {
-      process.env.NODE_ENV = 'production';
-      const origUrl = config.email.webhookUrl;
-      const origSecret = config.email.webhookSecret;
-      config.email.webhookUrl = 'https://script.google.com/macros/s/test-deploy-id/exec';
-      config.email.webhookSecret = 'relay-secret-123';
-      const origFetch = global.fetch;
-      const fetchMock = jest.fn().mockResolvedValue({
-        ok: true,
-        text: async () => JSON.stringify({ ok: true }),
+    it('sendOtp sends HTML OTP email via Resend and handles Resend delivery failure safely', async () => {
+      const result = await NotificationService.sendOtp('imselva1512@gmail.com', 'EMAIL', '482913', 5);
+      expect(result).toEqual({
+        success: true,
+        delivered: true,
+        message: "We've sent a 6-digit code to imselva1512@gmail.com.",
       });
-      global.fetch = fetchMock as any;
+      const mail = resendSend.mock.calls[0][0];
+      expect(mail.from).toBe('"Genie" <noreply@genietn.in>');
+      expect(mail.to).toEqual(['imselva1512@gmail.com']);
+      expect(mail.subject).toBe('482913 is your Genie sign-in code');
+      expect(mail.html).toContain('SIGN-IN CODE');
 
+      // Production failure returns delivered: false and success: false without throwing
+      const origProd = config.isProduction;
+      config.isProduction = true;
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      resendSend.mockResolvedValueOnce({ data: null, error: { message: 'Rate limit exceeded', name: 'rate_limit_exceeded' } });
       try {
-        const mail = partnerCredentialsEmail(
-          { fullName: 'Selva Ganesh', employeeCode: 'GENIE-TN-106', phone: '9876543210' },
-          '482913',
-          { isReset: false }
-        );
-        expect(await NotificationService.emailPartner('imselva1512@gmail.com', mail)).toBe(true);
-        expect(sendMail).not.toHaveBeenCalled();
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        const [url, init] = fetchMock.mock.calls[0];
-        expect(url).toBe('https://script.google.com/macros/s/test-deploy-id/exec');
-        expect(init.method).toBe('POST');
-        const body = JSON.parse(init.body);
-        expect(body.secret).toBe('relay-secret-123');
-        expect(body.to).toBe('imselva1512@gmail.com');
-        expect(body.text).toContain('6-digit PIN: 482913');
-
-        // JSON { ok: false } is logged and returns false cleanly
-        fetchMock.mockResolvedValueOnce({
-          ok: true,
-          text: async () => JSON.stringify({ ok: false, error: 'Bad secret' }),
-        });
-        const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-        expect(await NotificationService.emailPartner('imselva1512@gmail.com', mail)).toBe(false);
+        const failed = await NotificationService.sendOtp('imselva1512@gmail.com', 'EMAIL', '482913', 5);
+        expect(failed.success).toBe(false);
+        expect(failed.delivered).toBe(false);
         expect(log).toHaveBeenCalled();
       } finally {
-        config.email.webhookUrl = origUrl;
-        config.email.webhookSecret = origSecret;
-        global.fetch = origFetch;
+        config.isProduction = origProd;
       }
+    });
+
+    it('partner credentials email formats both welcome PIN and PIN reset notices cleanly for Resend', async () => {
+      process.env.NODE_ENV = 'production';
+      const mail = partnerCredentialsEmail(
+        { fullName: 'Selva Ganesh', employeeCode: 'GENIE-TN-106', phone: '9876543210' },
+        '482913',
+        { isReset: false }
+      );
+      expect(await NotificationService.emailPartner('imselva1512@gmail.com', mail)).toBe(true);
+      const sent = resendSend.mock.calls[0][0];
+      expect(sent.from).toBe('"Genie" <noreply@genietn.in>');
+      expect(sent.to).toEqual(['imselva1512@gmail.com']);
+      expect(sent.text).toContain('6-digit PIN: 482913');
     });
   });
 
@@ -387,16 +411,17 @@ describe('admin alert emails', () => {
 
       const env = process.env.NODE_ENV;
       process.env.NODE_ENV = 'production';
-      const sendMail = jest.fn().mockResolvedValue({});
+      const resendSend = jest.fn().mockResolvedValue({ data: { id: 're_pdf_123' }, error: null });
       jest.spyOn(NotificationService, 'isEmailConfigured').mockReturnValue(true);
-      jest.spyOn(NotificationService as any, 'getMailTransporter').mockReturnValue({ sendMail });
+      jest.spyOn(NotificationService as any, 'getResendClient').mockReturnValue({ emails: { send: resendSend } });
 
       try {
         const mail = { ...customerDoorstepInvoiceEmail(check, booking), attachments: [pdf] };
         expect(mail.intro).toContain('Thank you for selling your Apple iPhone 15 Pro');
         expect(mail.intro).toContain('attached as a PDF');
         expect(await NotificationService.emailCustomer('selva@example.com', mail)).toBe(true);
-        expect(sendMail.mock.calls[0][0].attachments).toEqual([
+        expect(resendSend.mock.calls[0][0].from).toBe('"Genie" <noreply@genietn.in>');
+        expect(resendSend.mock.calls[0][0].attachments).toEqual([
           expect.objectContaining({
             filename: 'GENIE-INV-2026-1042.pdf',
             contentType: 'application/pdf',

@@ -1,13 +1,18 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.NotificationService = exports.adminAlertText = exports.adminAlertHtml = void 0;
-const nodemailer_1 = __importDefault(require("nodemailer"));
+const resend_1 = require("resend");
 const index_js_1 = require("../../config/index.js");
 const Notification_js_1 = require("../database/models/Notification.js");
-const PLACEHOLDER_VALUES = new Set(['', 'dummy', 'changeme', 'your-smtp-user', 'your-smtp-password']);
+const PLACEHOLDER_VALUES = new Set([
+    '',
+    'dummy',
+    'changeme',
+    'your-resend-api-key',
+    're_your_api_key',
+    'your-smtp-user',
+    'your-smtp-password',
+]);
 const escapeHtml = (value) => value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const presentFields = (fields) => fields.filter((f) => f.value !== undefined && f.value !== null && String(f.value).trim() !== '');
@@ -161,85 +166,32 @@ const adminAlertText = (alert) => [
 ].join('\n');
 exports.adminAlertText = adminAlertText;
 class NotificationService {
-    static transporter = null;
-    static hasWebhookConfigured() {
-        return /^https?:\/\/\S+$/i.test(index_js_1.config.email.webhookUrl);
-    }
-    /** Email is usable when either an HTTPS mail webhook (port 443) or SMTP credentials are set. */
+    static resendClient = null;
+    static resendClientKey = '';
+    /** Email is usable when a valid Resend API key is configured. */
     static isEmailConfigured() {
-        if (NotificationService.hasWebhookConfigured())
-            return true;
-        const { smtpService, smtpHost, smtpUser, smtpPass } = index_js_1.config.email;
-        const hasServer = Boolean(smtpService || smtpHost);
-        return (hasServer &&
-            !PLACEHOLDER_VALUES.has(smtpUser.trim().toLowerCase()) &&
-            !PLACEHOLDER_VALUES.has(smtpPass.trim().toLowerCase()));
+        const key = index_js_1.config.email.resendApiKey.trim();
+        if (!key)
+            return false;
+        return !PLACEHOLDER_VALUES.has(key.toLowerCase());
     }
-    static getMailTransporter() {
-        if (!this.transporter) {
-            const { smtpService, smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass } = index_js_1.config.email;
-            const timeouts = { connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 };
-            this.transporter = nodemailer_1.default.createTransport(smtpService
-                ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass }, ...timeouts }
-                : {
-                    host: smtpHost,
-                    port: smtpPort,
-                    secure: smtpSecure,
-                    auth: { user: smtpUser, pass: smtpPass },
-                    ...timeouts,
-                });
+    static getResendClient() {
+        const key = index_js_1.config.email.resendApiKey.trim();
+        if (!this.resendClient || this.resendClientKey !== key) {
+            this.resendClient = new resend_1.Resend(key);
+            this.resendClientKey = key;
         }
-        return this.transporter;
+        return this.resendClient;
     }
     static async dispatchEmail(payload) {
-        if (NotificationService.hasWebhookConfigured()) {
-            const response = await fetch(index_js_1.config.email.webhookUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    secret: index_js_1.config.email.webhookSecret || undefined,
-                    to: payload.to,
-                    replyTo: payload.replyTo || undefined,
-                    fromName: index_js_1.config.email.fromName,
-                    subject: payload.subject,
-                    text: payload.text,
-                    html: payload.html,
-                    ...(payload.attachments?.length
-                        ? {
-                            attachments: payload.attachments.map((att) => ({
-                                filename: att.filename,
-                                mimeType: att.contentType || 'application/pdf',
-                                contentBase64: att.content.toString('base64'),
-                            })),
-                        }
-                        : {}),
-                }),
-                signal: AbortSignal.timeout(15000),
-            });
-            const raw = await response.text();
-            if (!response.ok) {
-                throw new Error(`Email webhook HTTP ${response.status}: ${raw.slice(0, 200)}`);
-            }
-            if (raw) {
-                try {
-                    const parsed = JSON.parse(raw);
-                    if (parsed && parsed.ok === false) {
-                        throw new Error(parsed.error || 'Email webhook rejected request');
-                    }
-                }
-                catch (err) {
-                    // Non-JSON 2xx (or parseable error thrown above)
-                    if (err instanceof SyntaxError)
-                        return;
-                    throw err;
-                }
-            }
-            return;
-        }
-        await NotificationService.getMailTransporter().sendMail({
+        const recipients = payload.to
+            .split(',')
+            .map((addr) => addr.trim())
+            .filter(Boolean);
+        const { data, error } = await NotificationService.getResendClient().emails.send({
             from: NotificationService.fromAddress(),
-            to: payload.to,
-            replyTo: payload.replyTo || undefined,
+            to: recipients,
+            replyTo: payload.replyTo?.trim() || undefined,
             subject: payload.subject,
             text: payload.text,
             html: payload.html,
@@ -253,6 +205,13 @@ class NotificationService {
                 }
                 : {}),
         });
+        if (error) {
+            throw new Error(`Resend API error (${error.name || 'resend_error'}): ${error.message}`);
+        }
+        if (!data?.id) {
+            throw new Error('Resend API returned no email ID.');
+        }
+        return data.id;
     }
     static fromAddress() {
         return `"${index_js_1.config.email.fromName}" <${index_js_1.config.email.from}>`;
@@ -320,11 +279,12 @@ class NotificationService {
             console.log(`[WHATSAPP ADAPTER (DEV)] OTP for ${destination}: ${otp}`);
             return { success: true, delivered: false, message: 'WhatsApp OTP sent (Development sandbox)' };
         }
-        // Email OTP via HTTPS webhook or nodemailer
+        // Email OTP via Resend
         if (NotificationService.isEmailConfigured()) {
             try {
                 await NotificationService.dispatchEmail({
                     to: destination,
+                    replyTo: index_js_1.config.email.supportEmail || undefined,
                     subject: `${otp} is your Genie sign-in code`,
                     text: messageBody,
                     html: NotificationService.otpEmailHtml(otp, expiresInMinutes),
@@ -336,13 +296,13 @@ class NotificationService {
                 if (index_js_1.config.isProduction) {
                     return { success: false, delivered: false, message: 'We could not send the email right now. Please try again in a minute.' };
                 }
-                // Development: keep the flow usable even with a broken SMTP setup
-                console.log(`[EMAIL ADAPTER (DEV)] SMTP failed, OTP for ${destination}: ${otp}`);
-                return { success: true, delivered: false, message: 'Email OTP generated (SMTP failed — development fallback)' };
+                // Development: keep the flow usable if Resend rejects in local dev
+                console.log(`[EMAIL ADAPTER (DEV)] Resend delivery failed, OTP for ${destination}: ${otp}`);
+                return { success: true, delivered: false, message: 'Email OTP generated (Resend delivery failed — development fallback)' };
             }
         }
         if (index_js_1.config.isProduction) {
-            console.error('[Email Service] SMTP is not configured (set SMTP_SERVICE or SMTP_HOST, SMTP_USER, SMTP_PASS).');
+            console.error('[Email Service] RESEND_API_KEY is not configured.');
             return { success: false, delivered: false, message: 'Email sign-in is temporarily unavailable. Please continue with Google.' };
         }
         console.log(`[EMAIL ADAPTER (DEV)] OTP for ${destination}: ${otp}`);
@@ -352,7 +312,7 @@ class NotificationService {
         if (process.env.NODE_ENV === 'test')
             return false;
         if (!NotificationService.isEmailConfigured()) {
-            console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: SMTP is not configured.`);
+            console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: RESEND_API_KEY is not configured.`);
             return false;
         }
         try {
@@ -433,12 +393,13 @@ class NotificationService {
                 status: 'SENT',
             });
             // Dispatch external channel if configured
-            if (options.channel === 'EMAIL' && NotificationService.isEmailConfigured()) {
-                await NotificationService.getMailTransporter().sendMail({
-                    from: NotificationService.fromAddress(),
+            if (options.channel === 'EMAIL' && process.env.NODE_ENV !== 'test' && NotificationService.isEmailConfigured()) {
+                await NotificationService.dispatchEmail({
                     to: options.destination,
+                    replyTo: index_js_1.config.email.supportEmail || undefined,
                     subject: options.title,
                     text: options.body,
+                    html: `<p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1E293B;">${escapeHtml(options.body).replace(/\r?\n/g, '<br>')}</p>`,
                 });
             }
         }

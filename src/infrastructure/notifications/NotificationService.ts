@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import { Resend } from 'resend';
 import { config } from '../../config/index.js';
 import { NotificationModel } from '../database/models/Notification.js';
 
@@ -14,12 +14,20 @@ export interface SendNotificationOptions {
 
 export interface OtpDispatchResult {
   success: boolean;
-  /** True only when the code actually left our servers (SMTP / WhatsApp accepted it). */
+  /** True only when the code actually left our servers (Resend / WhatsApp accepted it). */
   delivered: boolean;
   message: string;
 }
 
-const PLACEHOLDER_VALUES = new Set(['', 'dummy', 'changeme', 'your-smtp-user', 'your-smtp-password']);
+const PLACEHOLDER_VALUES = new Set([
+  '',
+  'dummy',
+  'changeme',
+  'your-resend-api-key',
+  're_your_api_key',
+  'your-smtp-user',
+  'your-smtp-password',
+]);
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
@@ -228,41 +236,23 @@ export const adminAlertText = (alert: AdminAlert): string =>
   ].join('\n');
 
 export class NotificationService {
-  private static transporter: nodemailer.Transporter | null = null;
+  private static resendClient: Resend | null = null;
+  private static resendClientKey = '';
 
-  public static hasWebhookConfigured(): boolean {
-    return /^https?:\/\/\S+$/i.test(config.email.webhookUrl);
-  }
-
-  /** Email is usable when either an HTTPS mail webhook (port 443) or SMTP credentials are set. */
+  /** Email is usable when a valid Resend API key is configured. */
   public static isEmailConfigured(): boolean {
-    if (NotificationService.hasWebhookConfigured()) return true;
-    const { smtpService, smtpHost, smtpUser, smtpPass } = config.email;
-    const hasServer = Boolean(smtpService || smtpHost);
-    return (
-      hasServer &&
-      !PLACEHOLDER_VALUES.has(smtpUser.trim().toLowerCase()) &&
-      !PLACEHOLDER_VALUES.has(smtpPass.trim().toLowerCase())
-    );
+    const key = config.email.resendApiKey.trim();
+    if (!key) return false;
+    return !PLACEHOLDER_VALUES.has(key.toLowerCase());
   }
 
-  private static getMailTransporter(): nodemailer.Transporter {
-    if (!this.transporter) {
-      const { smtpService, smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass } = config.email;
-      const timeouts = { connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 };
-      this.transporter = nodemailer.createTransport(
-        smtpService
-          ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass }, ...timeouts }
-          : {
-              host: smtpHost,
-              port: smtpPort,
-              secure: smtpSecure,
-              auth: { user: smtpUser, pass: smtpPass },
-              ...timeouts,
-            }
-      );
+  private static getResendClient(): Resend {
+    const key = config.email.resendApiKey.trim();
+    if (!this.resendClient || this.resendClientKey !== key) {
+      this.resendClient = new Resend(key);
+      this.resendClientKey = key;
     }
-    return this.transporter;
+    return this.resendClient;
   }
 
   private static async dispatchEmail(payload: {
@@ -272,54 +262,16 @@ export class NotificationService {
     html: string;
     replyTo?: string;
     attachments?: EmailAttachment[];
-  }): Promise<void> {
-    if (NotificationService.hasWebhookConfigured()) {
-      const response = await fetch(config.email.webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          secret: config.email.webhookSecret || undefined,
-          to: payload.to,
-          replyTo: payload.replyTo || undefined,
-          fromName: config.email.fromName,
-          subject: payload.subject,
-          text: payload.text,
-          html: payload.html,
-          ...(payload.attachments?.length
-            ? {
-                attachments: payload.attachments.map((att) => ({
-                  filename: att.filename,
-                  mimeType: att.contentType || 'application/pdf',
-                  contentBase64: att.content.toString('base64'),
-                })),
-              }
-            : {}),
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-      const raw = await response.text();
-      if (!response.ok) {
-        throw new Error(`Email webhook HTTP ${response.status}: ${raw.slice(0, 200)}`);
-      }
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed && parsed.ok === false) {
-            throw new Error(parsed.error || 'Email webhook rejected request');
-          }
-        } catch (err: any) {
-          // Non-JSON 2xx (or parseable error thrown above)
-          if (err instanceof SyntaxError) return;
-          throw err;
-        }
-      }
-      return;
-    }
+  }): Promise<string> {
+    const recipients = payload.to
+      .split(',')
+      .map((addr) => addr.trim())
+      .filter(Boolean);
 
-    await NotificationService.getMailTransporter().sendMail({
+    const { data, error } = await NotificationService.getResendClient().emails.send({
       from: NotificationService.fromAddress(),
-      to: payload.to,
-      replyTo: payload.replyTo || undefined,
+      to: recipients,
+      replyTo: payload.replyTo?.trim() || undefined,
       subject: payload.subject,
       text: payload.text,
       html: payload.html,
@@ -333,6 +285,14 @@ export class NotificationService {
           }
         : {}),
     });
+
+    if (error) {
+      throw new Error(`Resend API error (${error.name || 'resend_error'}): ${error.message}`);
+    }
+    if (!data?.id) {
+      throw new Error('Resend API returned no email ID.');
+    }
+    return data.id;
   }
 
   private static fromAddress(): string {
@@ -413,11 +373,12 @@ export class NotificationService {
       return { success: true, delivered: false, message: 'WhatsApp OTP sent (Development sandbox)' };
     }
 
-    // Email OTP via HTTPS webhook or nodemailer
+    // Email OTP via Resend
     if (NotificationService.isEmailConfigured()) {
       try {
         await NotificationService.dispatchEmail({
           to: destination,
+          replyTo: config.email.supportEmail || undefined,
           subject: `${otp} is your Genie sign-in code`,
           text: messageBody,
           html: NotificationService.otpEmailHtml(otp, expiresInMinutes),
@@ -428,14 +389,14 @@ export class NotificationService {
         if (config.isProduction) {
           return { success: false, delivered: false, message: 'We could not send the email right now. Please try again in a minute.' };
         }
-        // Development: keep the flow usable even with a broken SMTP setup
-        console.log(`[EMAIL ADAPTER (DEV)] SMTP failed, OTP for ${destination}: ${otp}`);
-        return { success: true, delivered: false, message: 'Email OTP generated (SMTP failed — development fallback)' };
+        // Development: keep the flow usable if Resend rejects in local dev
+        console.log(`[EMAIL ADAPTER (DEV)] Resend delivery failed, OTP for ${destination}: ${otp}`);
+        return { success: true, delivered: false, message: 'Email OTP generated (Resend delivery failed — development fallback)' };
       }
     }
 
     if (config.isProduction) {
-      console.error('[Email Service] SMTP is not configured (set SMTP_SERVICE or SMTP_HOST, SMTP_USER, SMTP_PASS).');
+      console.error('[Email Service] RESEND_API_KEY is not configured.');
       return { success: false, delivered: false, message: 'Email sign-in is temporarily unavailable. Please continue with Google.' };
     }
     console.log(`[EMAIL ADAPTER (DEV)] OTP for ${destination}: ${otp}`);
@@ -445,7 +406,7 @@ export class NotificationService {
   private static async sendTemplatedEmail(to: string, mail: AdminAlert, label: string): Promise<boolean> {
     if (process.env.NODE_ENV === 'test') return false;
     if (!NotificationService.isEmailConfigured()) {
-      console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: SMTP is not configured.`);
+      console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: RESEND_API_KEY is not configured.`);
       return false;
     }
     try {
@@ -532,12 +493,13 @@ export class NotificationService {
       });
 
       // Dispatch external channel if configured
-      if (options.channel === 'EMAIL' && NotificationService.isEmailConfigured()) {
-        await NotificationService.getMailTransporter().sendMail({
-          from: NotificationService.fromAddress(),
+      if (options.channel === 'EMAIL' && process.env.NODE_ENV !== 'test' && NotificationService.isEmailConfigured()) {
+        await NotificationService.dispatchEmail({
           to: options.destination,
+          replyTo: config.email.supportEmail || undefined,
           subject: options.title,
           text: options.body,
+          html: `<p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1E293B;">${escapeHtml(options.body).replace(/\r?\n/g, '<br>')}</p>`,
         });
       }
     } catch (err) {

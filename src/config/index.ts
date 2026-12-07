@@ -33,21 +33,15 @@ export const config = {
     },
   },
   email: {
-    // Use SMTP_SERVICE=gmail (with an App Password) or an explicit SMTP_HOST/SMTP_PORT.
-    smtpService: process.env.SMTP_SERVICE || '',
-    smtpHost: process.env.SMTP_HOST || '',
-    smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
-    smtpSecure: process.env.SMTP_SECURE
-      ? process.env.SMTP_SECURE === 'true'
-      : parseInt(process.env.SMTP_PORT || '587', 10) === 465,
-    smtpUser: process.env.SMTP_USER || '',
-    smtpPass: process.env.SMTP_PASS || '',
-    from: process.env.EMAIL_FROM || process.env.SMTP_USER || 'genietnsupportteam@gmail.com',
-    fromName: process.env.EMAIL_FROM_NAME || 'Genie',
-    // Optional HTTPS email relay (e.g. Google Apps Script Web App on port 443) for hosts like
-    // Render Free Tier that block outbound SMTP ports 25/465/587.
-    webhookUrl: (process.env.EMAIL_WEBHOOK_URL || '').trim(),
-    webhookSecret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim(),
+    // Resend transactional email API (genietn.in verified sender domain)
+    resendApiKey: (process.env.RESEND_API_KEY || process.env.Resend_API || process.env.RESEND_API || '').trim(),
+    from: (process.env.EMAIL_FROM || 'noreply@genietn.in').trim(),
+    fromName: (process.env.EMAIL_FROM_NAME || 'Genie').trim(),
+    supportEmail: (
+      process.env.SUPPORT_EMAIL ||
+      (process.env.ADMIN_NOTIFY_EMAILS || '').split(',').map((e) => e.trim()).find(Boolean) ||
+      'genietnsupportteam@gmail.com'
+    ).trim(),
   },
   adminAlerts: {
     // Who gets an email for every new pickup request, Buy order and enquiry (comma-separated)
