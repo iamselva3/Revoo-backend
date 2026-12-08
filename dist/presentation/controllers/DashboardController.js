@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DashboardController = void 0;
+const mongoose_1 = __importDefault(require("mongoose"));
 const BuybackRequest_js_1 = require("../../infrastructure/database/models/BuybackRequest.js");
 const AuditLog_js_1 = require("../../infrastructure/database/models/AuditLog.js");
 const CustomerEnquiry_js_1 = require("../../infrastructure/database/models/CustomerEnquiry.js");
@@ -50,6 +54,95 @@ function summarizeUserAgent(ua) {
                     ? 'Firefox'
                     : '';
     return browser ? `${browser} · ${os}` : os;
+}
+const GUEST_BOOKING_FILTER = { $or: [{ userId: { $exists: false } }, { userId: null }] };
+function serializeCustomerUser(u, bookingsCount) {
+    const authMethod = resolveAuthMethod(u);
+    const sessions = Array.isArray(u.sessions) ? u.sessions : [];
+    const activeSessionsCount = sessions.length;
+    const latestSessionMs = sessions.reduce((max, s) => {
+        const ts = new Date(s.lastUsedAt || s.createdAt || 0).getTime();
+        return Number.isFinite(ts) && ts > max ? ts : max;
+    }, 0);
+    const explicitLastMs = u.lastLoginAt ? new Date(u.lastLoginAt).getTime() : 0;
+    const fallbackMs = new Date(u.updatedAt || u.createdAt || 0).getTime();
+    const lastLoginMs = Math.max(explicitLastMs || 0, latestSessionMs || 0) || fallbackMs;
+    const deviceLabels = [...new Set(sessions.map((s) => summarizeUserAgent(s.userAgent)).filter(Boolean))];
+    return {
+        _id: String(u._id),
+        fullName: u.fullName || u.email?.split('@')[0] || 'Customer',
+        email: u.email || null,
+        phone: u.phone || null,
+        authMethod,
+        authProvider: u.authProvider || 'local',
+        hasGoogleLinked: Boolean(u.googleId),
+        lastLoginAt: lastLoginMs ? new Date(lastLoginMs).toISOString() : null,
+        lastLoginMs,
+        loginCount: Number(u.loginCount) || (activeSessionsCount > 0 ? activeSessionsCount : 1),
+        activeSessionsCount,
+        devices: deviceLabels,
+        bookingsCount,
+        status: u.status,
+        isVerified: Boolean(u.isVerified),
+        referralCode: u.referralCode || null,
+        createdAt: u.createdAt,
+    };
+}
+function serializeBookingSummary(b) {
+    return {
+        _id: String(b._id),
+        requestNumber: b.requestNumber,
+        status: b.status,
+        isGuest: !b.userId,
+        customerDetails: {
+            fullName: b.customerDetails?.fullName || null,
+            phone: b.customerDetails?.phone || null,
+            alternatePhone: b.customerDetails?.alternatePhone || null,
+            email: b.customerDetails?.email || null,
+        },
+        deviceDetails: {
+            brandName: b.deviceDetails?.brandName || null,
+            modelName: b.deviceDetails?.modelName || null,
+            storageCapacity: b.deviceDetails?.storageCapacity || null,
+            imeiOrSerial: b.deviceDetails?.imeiOrSerial || null,
+        },
+        estimatedAmount: Number(b.indicativeEstimate?.estimatedAmount) || 0,
+        pickupAddress: b.pickupAddress
+            ? {
+                street: b.pickupAddress.street || '',
+                area: b.pickupAddress.area || '',
+                city: b.pickupAddress.city || '',
+                state: b.pickupAddress.state || '',
+                pincode: b.pickupAddress.pincode || '',
+                landmark: b.pickupAddress.landmark || '',
+                preferredSlot: b.pickupAddress.preferredSlot || '',
+            }
+            : null,
+        scheduledPickupDate: b.scheduledPickupDate || null,
+        preferredTimeWindow: b.preferredTimeWindow || null,
+        payoutMethod: b.payoutDetails?.method || null,
+        assignedCollector: b.assignedCollector?.staffName
+            ? {
+                staffId: b.assignedCollector.staffId ? String(b.assignedCollector.staffId) : null,
+                staffName: b.assignedCollector.staffName,
+                scheduledDate: b.assignedCollector.scheduledDate || null,
+                timeSlot: b.assignedCollector.timeSlot || null,
+            }
+            : null,
+        doorstepCheck: b.doorstepCheck
+            ? {
+                checkId: String(b.doorstepCheck.checkId),
+                partnerName: b.doorstepCheck.partnerName,
+                quotedAmount: b.doorstepCheck.quotedAmount,
+                finalAmount: b.doorstepCheck.finalAmount,
+                difference: b.doorstepCheck.difference,
+                outcome: b.doorstepCheck.outcome,
+                checkedAt: b.doorstepCheck.checkedAt,
+            }
+            : null,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+    };
 }
 class DashboardController {
     static async getOperationalStats(req, res, next) {
@@ -126,14 +219,15 @@ class DashboardController {
             const activeOnly = req.query.activeOnly === 'true';
             const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
             const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
-            // Query all customers first to compute accurate totals & method breakdowns, then filter/paginate in memory.
-            // (Secrets like passwordHash / session token hashes are stripped below and never serialized.)
-            const allUsers = await User_js_1.UserModel.find({})
-                .select('fullName email phone authProvider googleId lastLoginAt lastLoginMethod loginCount status isVerified referralCode createdAt updatedAt +sessions +passwordHash')
-                .lean();
-            const requestCounts = await BuybackRequest_js_1.BuybackRequestModel.aggregate([
-                { $match: { userId: { $ne: null } } },
-                { $group: { _id: '$userId', count: { $sum: 1 } } },
+            const [allUsers, requestCounts, guestBookingsCount] = await Promise.all([
+                User_js_1.UserModel.find({})
+                    .select('fullName email phone authProvider googleId lastLoginAt lastLoginMethod loginCount status isVerified referralCode createdAt updatedAt +sessions +passwordHash')
+                    .lean(),
+                BuybackRequest_js_1.BuybackRequestModel.aggregate([
+                    { $match: { userId: { $ne: null } } },
+                    { $group: { _id: '$userId', count: { $sum: 1 } } },
+                ]),
+                BuybackRequest_js_1.BuybackRequestModel.countDocuments(GUEST_BOOKING_FILTER),
             ]);
             const bookingsByUser = new Map(requestCounts.map((r) => [String(r._id), Number(r.count) || 0]));
             const now = Date.now();
@@ -148,42 +242,16 @@ class DashboardController {
             let activeSessionsTotal = 0;
             let loggedInLast24h = 0;
             const normalized = allUsers.map((u) => {
-                const authMethod = resolveAuthMethod(u);
-                byMethod[authMethod]++;
-                const sessions = Array.isArray(u.sessions) ? u.sessions : [];
-                const activeSessionsCount = sessions.length;
-                if (activeSessionsCount > 0) {
+                const serialized = serializeCustomerUser(u, bookingsByUser.get(String(u._id)) || 0);
+                byMethod[serialized.authMethod]++;
+                if (serialized.activeSessionsCount > 0) {
                     currentlySignedIn++;
-                    activeSessionsTotal += activeSessionsCount;
+                    activeSessionsTotal += serialized.activeSessionsCount;
                 }
-                const latestSessionMs = sessions.reduce((max, s) => {
-                    const ts = new Date(s.lastUsedAt || s.createdAt || 0).getTime();
-                    return Number.isFinite(ts) && ts > max ? ts : max;
-                }, 0);
-                const explicitLastMs = u.lastLoginAt ? new Date(u.lastLoginAt).getTime() : 0;
-                const fallbackMs = new Date(u.updatedAt || u.createdAt || 0).getTime();
-                const lastLoginMs = Math.max(explicitLastMs || 0, latestSessionMs || 0) || fallbackMs;
-                if (lastLoginMs >= dayAgoMs)
+                if (serialized.lastLoginMs >= dayAgoMs)
                     loggedInLast24h++;
-                const deviceLabels = [...new Set(sessions.map((s) => summarizeUserAgent(s.userAgent)).filter(Boolean))];
-                return {
-                    _id: String(u._id),
-                    fullName: u.fullName || u.email?.split('@')[0] || 'Customer',
-                    email: u.email || null,
-                    phone: u.phone || null,
-                    authMethod,
-                    authProvider: u.authProvider || 'local',
-                    hasGoogleLinked: Boolean(u.googleId),
-                    lastLoginAt: lastLoginMs ? new Date(lastLoginMs).toISOString() : null,
-                    loginCount: Number(u.loginCount) || (activeSessionsCount > 0 ? activeSessionsCount : 1),
-                    activeSessionsCount,
-                    devices: deviceLabels,
-                    bookingsCount: bookingsByUser.get(String(u._id)) || 0,
-                    status: u.status,
-                    isVerified: Boolean(u.isVerified),
-                    referralCode: u.referralCode || null,
-                    createdAt: u.createdAt,
-                };
+                const { lastLoginMs: _omit, ...rest } = serialized;
+                return rest;
             });
             normalized.sort((a, b) => {
                 const ta = a.lastLoginAt ? new Date(a.lastLoginAt).getTime() : 0;
@@ -213,7 +281,127 @@ class DashboardController {
                     currentlySignedIn,
                     activeSessionsTotal,
                     loggedInLast24h,
+                    guestBookingsCount,
                     byMethod,
+                },
+                meta: {
+                    page,
+                    limit,
+                    total: totalFiltered,
+                    totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
+                },
+            });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
+    /**
+     * GET /dashboard/customers/:id: returns complete customer profile, active device sessions (no token hashes),
+     * and all bookings placed by this customer.
+     */
+    static async getCustomerDetail(req, res, next) {
+        try {
+            const customerId = String(req.params.id || '');
+            if (!mongoose_1.default.Types.ObjectId.isValid(customerId)) {
+                return next(new types_js_1.AppError('Customer not found', 404));
+            }
+            const [userDoc, bookings] = await Promise.all([
+                User_js_1.UserModel.findById(customerId)
+                    .select('fullName email phone authProvider googleId lastLoginAt lastLoginMethod loginCount status isVerified referralCode createdAt updatedAt +sessions +passwordHash')
+                    .lean(),
+                BuybackRequest_js_1.BuybackRequestModel.find({ userId: customerId }).sort({ createdAt: -1 }).lean(),
+            ]);
+            if (!userDoc) {
+                return next(new types_js_1.AppError('Customer not found', 404));
+            }
+            const { lastLoginMs: _omit, ...customerSummary } = serializeCustomerUser(userDoc, bookings.length);
+            const rawSessions = Array.isArray(userDoc.sessions) ? userDoc.sessions : [];
+            const sessions = rawSessions
+                .map((s) => ({
+                device: summarizeUserAgent(s.userAgent),
+                userAgent: s.userAgent || null,
+                createdAt: s.createdAt || null,
+                lastUsedAt: s.lastUsedAt || null,
+            }))
+                .sort((a, b) => {
+                const ta = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
+                const tb = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
+                return tb - ta;
+            });
+            res.status(200).json({
+                success: true,
+                data: {
+                    customer: {
+                        ...customerSummary,
+                        sessions,
+                    },
+                    bookings: bookings.map(serializeBookingSummary),
+                },
+            });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
+    /**
+     * GET /dashboard/guest-bookings: returns doorstep bookings created without login (no userId linked),
+     * separately from registered/logged-in customer accounts.
+     */
+    static async getGuestBookings(req, res, next) {
+        try {
+            const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+            const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+            const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+            const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+            const andConditions = [GUEST_BOOKING_FILTER];
+            if (status) {
+                andConditions.push({ status });
+            }
+            if (search) {
+                const regex = new RegExp((0, regex_js_1.escapeRegex)(search), 'i');
+                andConditions.push({
+                    $or: [
+                        { requestNumber: regex },
+                        { 'customerDetails.fullName': regex },
+                        { 'customerDetails.phone': regex },
+                        { 'customerDetails.alternatePhone': regex },
+                        { 'customerDetails.email': regex },
+                        { 'deviceDetails.brandName': regex },
+                        { 'deviceDetails.modelName': regex },
+                        { 'pickupAddress.city': regex },
+                        { 'pickupAddress.area': regex },
+                        { 'pickupAddress.pincode': regex },
+                    ],
+                });
+            }
+            const queryFilter = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+            const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+            const [items, totalFiltered, allGuestMeta, last24hGuestBookings] = await Promise.all([
+                BuybackRequest_js_1.BuybackRequestModel.find(queryFilter)
+                    .sort({ createdAt: -1 })
+                    .skip((page - 1) * limit)
+                    .limit(limit)
+                    .lean(),
+                BuybackRequest_js_1.BuybackRequestModel.countDocuments(queryFilter),
+                BuybackRequest_js_1.BuybackRequestModel.find(GUEST_BOOKING_FILTER).select('customerDetails.email customerDetails.phone').lean(),
+                BuybackRequest_js_1.BuybackRequestModel.countDocuments({
+                    $and: [GUEST_BOOKING_FILTER, { createdAt: { $gte: dayAgo } }],
+                }),
+            ]);
+            const uniqueContacts = new Set();
+            for (const g of allGuestMeta) {
+                const key = (g.customerDetails?.email || g.customerDetails?.phone || '').trim().toLowerCase();
+                if (key)
+                    uniqueContacts.add(key);
+            }
+            res.status(200).json({
+                success: true,
+                data: items.map(serializeBookingSummary),
+                summary: {
+                    totalGuestBookings: allGuestMeta.length,
+                    uniqueGuestContacts: uniqueContacts.size,
+                    last24hGuestBookings,
                 },
                 meta: {
                     page,

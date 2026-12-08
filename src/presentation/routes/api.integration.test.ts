@@ -1273,6 +1273,85 @@ describe('REVOO Backend Integration Tests', () => {
       expect(emailRes.body.data[0].authMethod).toBe('EMAIL_OTP');
       expect(emailRes.body.data[0].email).toBe('otp.tester@example.com');
     });
+
+    test('GET /api/v1/dashboard/customers/:id returns customer details + bookings and GET /guest-bookings isolates without-login bookings', async () => {
+      // Create a without-login guest doorstep booking
+      const guestCreate = await request(app)
+        .post('/api/v1/requests')
+        .send({
+          device: { brand: 'Apple', modelName: 'iPhone 15 Pro', modelId: sampleModelId, variant: '256GB', variantId: sampleVariantId },
+          modelId: sampleModelId,
+          variantId: sampleVariantId,
+          conditions: {
+            basicQuestions: { isPhoneWorking: true, isTouchscreenWorking: true, isDisplayOriginal: true, hasValidWarranty: false },
+            screenDisplayCondition: 'NO_SPOT',
+            touchGlassCondition: 'NO_SCRATCHES',
+            backPanelCondition: 'NO_DEFECTS',
+            sidePanelCondition: 'NO_DEFECTS',
+          },
+          pickupAddress: {
+            fullName: 'Guest Walkin',
+            email: 'guest.doorstep@example.com',
+            phone: '9777766665',
+            alternatePhone: '9888877776',
+            addressLine1: '18 Gandhi Nagar Main Rd',
+            addressLine2: 'Adyar',
+            city: 'Chennai',
+            state: 'Tamil Nadu',
+            pincode: '600020',
+          },
+          scheduledPickupDate: '2026-12-10',
+          preferredTimeWindow: 'Evening (04:00 PM - 07:00 PM)',
+          paymentDetails: { paymentMethod: 'INSTANT_CASH' },
+        });
+      expect(guestCreate.status).toBe(201);
+      const guestReqNumber = guestCreate.body.data.requestNumber;
+
+      // Logged-in customer lookup + detail drawer endpoint
+      const listRes = await request(app)
+        .get('/api/v1/dashboard/customers?search=booking.a@revoo.test')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.summary.guestBookingsCount).toBeGreaterThanOrEqual(1);
+      const selva = listRes.body.data[0];
+      expect(selva.email).toBe('booking.a@revoo.test');
+
+      const detailRes = await request(app)
+        .get(`/api/v1/dashboard/customers/${selva._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(detailRes.status).toBe(200);
+      expect(detailRes.body.data.customer.email).toBe('booking.a@revoo.test');
+      expect(Array.isArray(detailRes.body.data.customer.sessions)).toBe(true);
+      expect(detailRes.body.data.bookings.length).toBeGreaterThanOrEqual(2);
+      expect(detailRes.body.data.bookings.every((b: any) => b.isGuest === false)).toBe(true);
+      expect(detailRes.body.data.bookings.some((b: any) => b.requestNumber === guestReqNumber)).toBe(false);
+      const detailSerialized = JSON.stringify(detailRes.body.data);
+      expect(detailSerialized).not.toContain('passwordHash');
+      expect(detailSerialized).not.toContain('prevHash');
+
+      const invalidIdRes = await request(app)
+        .get('/api/v1/dashboard/customers/not-an-id')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(invalidIdRes.status).toBe(404);
+
+      // Without-login guest bookings endpoint stays separate & requires admin auth
+      const unauthGuestRes = await request(app).get('/api/v1/dashboard/guest-bookings');
+      expect(unauthGuestRes.status).toBe(401);
+
+      const guestListRes = await request(app)
+        .get(`/api/v1/dashboard/guest-bookings?search=${encodeURIComponent(guestReqNumber)}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(guestListRes.status).toBe(200);
+      expect(guestListRes.body.data.length).toBe(1);
+      const g = guestListRes.body.data[0];
+      expect(g.requestNumber).toBe(guestReqNumber);
+      expect(g.isGuest).toBe(true);
+      expect(g.customerDetails.fullName).toBe('Guest Walkin');
+      expect(g.customerDetails.email).toBe('guest.doorstep@example.com');
+      expect(g.customerDetails.phone).toBe('9777766665');
+      expect(g.customerDetails.alternatePhone).toBe('9888877776');
+      expect(g.pickupAddress.area).toBe('Adyar');
+    });
   });
 });
 
