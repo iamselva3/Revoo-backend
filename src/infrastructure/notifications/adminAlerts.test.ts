@@ -228,9 +228,11 @@ describe('admin alert emails', () => {
       expect(mail.subject).toBe('482913 is your Genie sign-in code');
       expect(mail.html).toContain('SIGN-IN CODE');
 
-      // Production failure returns delivered: false and success: false without throwing
+      // Production / deployed failure returns delivered: false and success: false without throwing
       const origProd = config.isProduction;
+      const origDeployed = config.isDeployed;
       config.isProduction = true;
+      config.isDeployed = true;
       const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
       resendSend.mockResolvedValueOnce({ data: null, error: { message: 'Rate limit exceeded', name: 'rate_limit_exceeded' } });
       try {
@@ -240,6 +242,7 @@ describe('admin alert emails', () => {
         expect(log).toHaveBeenCalled();
       } finally {
         config.isProduction = origProd;
+        config.isDeployed = origDeployed;
       }
     });
 

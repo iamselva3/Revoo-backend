@@ -282,10 +282,12 @@ describe('whole API smoke test', () => {
       ['get', '/catalogue/admin/banners'], ['post', '/catalogue/admin/media'], ['get', '/catalogue/admin/invoices'],
       ['get', `/pricing/model/${modelId}`], ['put', `/pricing/model/${modelId}`], ['get', '/dashboard/stats'], ['get', '/dashboard/audits'],
       ['post', '/employees'], ['delete', `/employees/${empId}`], ['get', '/enquiries/admin'], ['get', '/requests/admin'],
-      ['post', `/requests/admin/${r1id}/final-offer`], ['get', '/auth/admin/profile'], ['post', '/requests'], ['get', '/requests/my'],
+      ['post', `/requests/admin/${r1id}/final-offer`], ['get', '/auth/admin/profile'], ['get', '/requests/my'], ['post', `/requests/my/${r1id}/decision`],
     ] as Array<[any, string]>) {
       await call('no token', method, path, { body: method === 'get' || method === 'delete' ? undefined : {}, expect: [401] });
     }
+    // POST /requests allows guest submissions but rejects incomplete guest payloads with 400
+    await call('guest empty body rejected', 'post', '/requests', { body: {}, expect: [400] });
 
     // ---------- Cleanup & logouts ----------
     await call('employee delete', 'delete', `/employees/${empId}`, { token: admin });

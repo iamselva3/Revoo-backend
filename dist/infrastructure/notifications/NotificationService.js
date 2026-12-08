@@ -293,7 +293,7 @@ class NotificationService {
             }
             catch (err) {
                 console.error('[Email Service Error]', err?.message || err);
-                if (index_js_1.config.isProduction) {
+                if (index_js_1.config.isDeployed) {
                     return { success: false, delivered: false, message: 'We could not send the email right now. Please try again in a minute.' };
                 }
                 // Development: keep the flow usable if Resend rejects in local dev
@@ -301,7 +301,7 @@ class NotificationService {
                 return { success: true, delivered: false, message: 'Email OTP generated (Resend delivery failed — development fallback)' };
             }
         }
-        if (index_js_1.config.isProduction) {
+        if (index_js_1.config.isDeployed) {
             console.error('[Email Service] RESEND_API_KEY is not configured.');
             return { success: false, delivered: false, message: 'Email sign-in is temporarily unavailable. Please continue with Google.' };
         }

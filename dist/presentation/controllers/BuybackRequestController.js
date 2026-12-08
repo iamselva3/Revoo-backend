@@ -234,22 +234,33 @@ class BuybackRequestController {
                 isActive: pricingRule.isActive,
                 effectiveFrom: pricingRule.effectiveFrom,
             }, normCondition, DevicePriceResolver_js_1.DevicePriceResolver.engineConfig(configRule));
-            // Resolve Customer Contact Details
-            const customerFullName = rawBody.pickupAddress?.fullName ||
-                rawBody.customer?.fullName ||
+            // Resolve Customer Contact Details (guest bookings require all contact + full address fields)
+            const isGuest = !userId;
+            const rawNameInput = rawBody.pickupAddress?.fullName ?? rawBody.customer?.fullName;
+            const rawPhoneInput = rawBody.pickupAddress?.phone ?? rawBody.customer?.phone ?? rawBody.phone;
+            const normalizedPrimaryPhone = (0, contact_js_1.normalizeIndianMobile)(rawPhoneInput);
+            if (isGuest) {
+                if (typeof rawNameInput !== 'string' || !rawNameInput.trim()) {
+                    return next(new types_js_1.AppError('Please enter your full name.', 400));
+                }
+                if (!normalizedPrimaryPhone) {
+                    return next(new types_js_1.AppError('Please enter a valid 10-digit mobile number.', 400));
+                }
+                if (!pickupAddress.area) {
+                    return next(new types_js_1.AppError('Please enter your area / locality and complete pickup address.', 400));
+                }
+            }
+            const customerFullName = (typeof rawNameInput === 'string' && rawNameInput.trim()) ||
                 req.user?.fullName ||
                 req.user?.email ||
                 'Valued Customer';
-            const customerPhone = (0, contact_js_1.normalizeIndianMobile)(rawBody.pickupAddress?.phone) ||
-                (0, contact_js_1.normalizeIndianMobile)(rawBody.customer?.phone) ||
-                (0, contact_js_1.normalizeIndianMobile)(rawBody.phone) ||
+            const customerPhone = normalizedPrimaryPhone ||
                 rawBody.pickupAddress?.phone ||
                 rawBody.customer?.phone ||
                 rawBody.phone ||
                 req.user?.phone ||
                 'N/A';
-            // Optional second number for the pickup agent. Older apps don't send it, so it stays optional;
-            // when given it must be a real 10-digit mobile number, and the same number twice is kept once.
+            // For logged-in customers, alternate phone remains optional; for guest bookings, a distinct 10-digit number is mandatory.
             const alternateInput = rawBody.pickupAddress?.alternatePhone ?? rawBody.customer?.alternatePhone ?? rawBody.alternatePhone;
             let alternatePhone;
             if (alternateInput !== undefined && alternateInput !== null && String(alternateInput).trim() !== '') {
@@ -257,14 +268,25 @@ class BuybackRequestController {
                 if (!normalized) {
                     return next(new types_js_1.AppError('Please enter a valid 10-digit alternative phone number, or leave it empty.', 400));
                 }
-                if (normalized !== customerPhone)
+                if (normalized === customerPhone) {
+                    if (isGuest) {
+                        return next(new types_js_1.AppError('Alternative phone number must be different from your primary phone number.', 400));
+                    }
+                }
+                else {
                     alternatePhone = normalized;
+                }
+            }
+            else if (isGuest) {
+                return next(new types_js_1.AppError('Please enter an alternative 10-digit phone number.', 400));
             }
             const rawEmailInput = rawBody.pickupAddress?.email ?? rawBody.customer?.email ?? rawBody.email;
             const trimmedInputEmail = typeof rawEmailInput === 'string' ? rawEmailInput.trim().toLowerCase() : '';
-            let customerEmail = trimmedInputEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedInputEmail)
-                ? trimmedInputEmail
-                : req.user?.email;
+            const validInputEmail = trimmedInputEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedInputEmail) ? trimmedInputEmail : '';
+            if (isGuest && !validInputEmail) {
+                return next(new types_js_1.AppError('Please enter a valid email address so we can send your booking code.', 400));
+            }
+            let customerEmail = validInputEmail || req.user?.email;
             if (!customerEmail && userId) {
                 const owner = await User_js_1.UserModel.findById(userId).select('email').lean();
                 if (owner?.email)
@@ -351,16 +373,18 @@ class BuybackRequestController {
                 body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
                 metadata: { requestId: buybackRequest._id, requestNumber },
             });
-            // Email the team and customer (not awaited: the customer's booking never waits on the mail server)
+            // Email the team and customer (customer confirmation uses Resend HTTPS API cleanly without throwing)
             const savedObj = buybackRequest.toObject();
             void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newPickupRequestAlert)(savedObj));
-            if (savedObj.customerDetails?.email) {
-                void NotificationService_js_1.NotificationService.emailCustomer(savedObj.customerDetails.email, (0, adminAlerts_js_1.customerPickupConfirmationEmail)(savedObj));
-            }
+            const confirmationEmailSent = savedObj.customerDetails?.email
+                ? await NotificationService_js_1.NotificationService.emailCustomer(savedObj.customerDetails.email, (0, adminAlerts_js_1.customerPickupConfirmationEmail)(savedObj))
+                : false;
             res.status(201).json({
                 success: true,
                 message: 'Buyback request submitted successfully.',
                 data: buybackRequest,
+                confirmationEmailSent,
+                confirmationEmail: savedObj.customerDetails?.email,
             });
         }
         catch (err) {
@@ -412,6 +436,41 @@ class BuybackRequestController {
                 return next(new types_js_1.AppError('Buyback request not found.', 404));
             }
             res.status(200).json({ success: true, data: toCustomerRequestView(request.toObject()) });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
+    /**
+     * Public booking lookup by human request number (e.g. GENIE-2026-1042) for guest customers
+     * tracking their pickup. Returns status/device/timeline/doorstep summary without PII/bank details.
+     */
+    static async trackByRequestNumber(req, res, next) {
+        try {
+            const normalized = String(req.params.requestNumber || '').trim().toUpperCase();
+            if (!/^(?:GENIE|REV)-\d{4}-\d+$/.test(normalized)) {
+                return next(new types_js_1.AppError('Please enter a valid booking number (e.g. GENIE-2026-1042).', 400));
+            }
+            const candidates = [normalized, normalized.replace(/^GENIE-/i, 'REV-')];
+            const request = await BuybackRequest_js_1.BuybackRequestModel.findOne({ requestNumber: { $in: candidates } })
+                .populate('deviceDetails.modelId', 'imageUrl slug')
+                .lean();
+            if (!request) {
+                return next(new types_js_1.AppError('Booking not found. Please check your booking number.', 404));
+            }
+            const view = toCustomerRequestView(request);
+            const { customer: _c, customerDetails: _cd, pickupAddress: _pa, payoutDetails: _pd, userId: _uid, ...safeView } = view;
+            res.status(200).json({
+                success: true,
+                data: {
+                    ...safeView,
+                    pickupAddress: {
+                        city: request.pickupAddress?.city,
+                        state: request.pickupAddress?.state,
+                        pincode: request.pickupAddress?.pincode,
+                    },
+                },
+            });
         }
         catch (err) {
             next(err);
@@ -851,16 +910,18 @@ class BuybackRequestController {
                 updatedBy: req.admin?.fullName || 'Admin',
             });
             await request.save();
-            // Notify customer
-            await NotificationService_js_1.NotificationService.notify({
-                recipientType: 'USER',
-                recipientId: request.userId.toString(),
-                destination: request.customerDetails.phone,
-                channel: 'IN_APP',
-                title: `Final Offer Ready: ${request.deviceDetails.modelName}`,
-                body: `Your device inspection is complete! Final offer: ₹${finalOfferedAmount}. Review and make your decision in the app.`,
-                metadata: { requestId: request._id, offerId: finalOffer._id, amount: finalOfferedAmount },
-            });
+            // Notify customer (in-app when logged-in user exists)
+            if (request.userId) {
+                await NotificationService_js_1.NotificationService.notify({
+                    recipientType: 'USER',
+                    recipientId: request.userId.toString(),
+                    destination: request.customerDetails.phone,
+                    channel: 'IN_APP',
+                    title: `Final Offer Ready: ${request.deviceDetails.modelName}`,
+                    body: `Your device inspection is complete! Final offer: ₹${finalOfferedAmount}. Review and make your decision in the app.`,
+                    metadata: { requestId: request._id, offerId: finalOffer._id, amount: finalOfferedAmount },
+                });
+            }
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
                 actorType: 'ADMIN',
@@ -947,16 +1008,18 @@ class BuybackRequestController {
                 updatedBy: req.admin?.fullName || 'Finance',
             });
             await claimedRequest.save();
-            // Notify customer (in-app + payout invoice email) and archive invoice to team
-            await NotificationService_js_1.NotificationService.notify({
-                recipientType: 'USER',
-                recipientId: claimedRequest.userId.toString(),
-                destination: claimedRequest.customerDetails.phone,
-                channel: 'IN_APP',
-                title: `Payment Received: ₹${payAmount}`,
-                body: `Payment of ₹${payAmount} has been successfully dispatched for ${claimedRequest.deviceDetails.modelName}. Ref: ${paymentReference.trim()}.`,
-                metadata: { requestId: claimedRequest._id, paymentReference: paymentReference.trim(), amount: payAmount },
-            });
+            // Notify customer (in-app when logged-in user exists + payout invoice email) and archive invoice to team
+            if (claimedRequest.userId) {
+                await NotificationService_js_1.NotificationService.notify({
+                    recipientType: 'USER',
+                    recipientId: claimedRequest.userId.toString(),
+                    destination: claimedRequest.customerDetails.phone,
+                    channel: 'IN_APP',
+                    title: `Payment Received: ₹${payAmount}`,
+                    body: `Payment of ₹${payAmount} has been successfully dispatched for ${claimedRequest.deviceDetails.modelName}. Ref: ${paymentReference.trim()}.`,
+                    metadata: { requestId: claimedRequest._id, paymentReference: paymentReference.trim(), amount: payAmount },
+                });
+            }
             const paidObj = payment.toObject();
             const paidReqObj = claimedRequest.toObject();
             if (paidReqObj.requestNumber && /^REV-/i.test(paidReqObj.requestNumber)) {

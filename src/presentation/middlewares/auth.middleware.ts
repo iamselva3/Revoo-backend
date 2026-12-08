@@ -54,6 +54,20 @@ export const authenticateCustomer = async (
   }
 };
 
+/**
+ * Allows guest requests without an Authorization header while still validating
+ * Bearer tokens (returning 401 on expired/invalid tokens) when a logged-in client sends one.
+ */
+export const optionalAuthenticateCustomer = async (
+  req: AuthenticatedCustomerRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) return next();
+  return authenticateCustomer(req, res, next);
+};
+
 export const authenticateAdmin = async (
   req: AuthenticatedAdminRequest,
   res: Response,

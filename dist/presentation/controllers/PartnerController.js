@@ -333,23 +333,33 @@ class PartnerController {
                 },
             };
             await BuybackRequest_js_1.BuybackRequestModel.updateOne({ _id: request._id }, updateOps);
-            // Alert the Genie team immediately when partner closes the deal; customer's final invoice is sent
-            // once Admin verifies and clicks "Mark as Collected".
+            // Alert the Genie team and email all doorstep verification details directly to the customer
             const checkObj = check.toObject();
             const reqObj = request.toObject();
+            let customerEmail = reqObj.customerDetails?.email;
+            if (!customerEmail && reqObj.userId) {
+                const owner = await User_js_1.UserModel.findById(reqObj.userId).select('email').lean();
+                customerEmail = owner?.email;
+            }
+            const enrichedReq = customerEmail && !reqObj.customerDetails?.email
+                ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
+                : reqObj;
             if (outcome === 'AGREED') {
-                let customerEmail = reqObj.customerDetails?.email;
-                if (!customerEmail && reqObj.userId) {
-                    const owner = await User_js_1.UserModel.findById(reqObj.userId).select('email').lean();
-                    customerEmail = owner?.email;
-                }
-                const enrichedReq = customerEmail && !reqObj.customerDetails?.email
-                    ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
-                    : reqObj;
                 void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepFinalizedInvoiceAdminAlert)(checkObj, enrichedReq));
+                if (customerEmail) {
+                    const baseMail = (0, adminAlerts_js_1.customerDoorstepCheckDetailsEmail)(checkObj, enrichedReq);
+                    const pdf = await (0, adminAlerts_js_1.buildBuybackInvoicePdfAttachment)(enrichedReq, checkObj).catch((err) => {
+                        console.error('[PartnerController] Failed generating doorstep invoice PDF:', err);
+                        return null;
+                    });
+                    void NotificationService_js_1.NotificationService.emailCustomer(customerEmail, pdf ? { ...baseMail, attachments: [pdf] } : baseMail);
+                }
             }
             else {
-                void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepCheckAlert)(checkObj, reqObj));
+                void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.doorstepCheckAlert)(checkObj, enrichedReq));
+                if (customerEmail) {
+                    void NotificationService_js_1.NotificationService.emailCustomer(customerEmail, (0, adminAlerts_js_1.customerDoorstepCheckDetailsEmail)(checkObj, enrichedReq));
+                }
             }
             res.status(201).json({ success: true, message: 'Check saved.', data: check });
         }

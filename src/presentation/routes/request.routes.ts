@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { BuybackRequestController } from '../controllers/BuybackRequestController.js';
-import { authenticateCustomer, authenticateAdmin, requireAdminRoles } from '../middlewares/auth.middleware.js';
+import { authenticateCustomer, optionalAuthenticateCustomer, authenticateAdmin, requireAdminRoles } from '../middlewares/auth.middleware.js';
 import { upload, persistBodyImages } from '../../infrastructure/storage/StorageService.js';
 import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { AdminRole } from '../../shared/types.js';
@@ -10,8 +10,9 @@ const router = Router();
 // File upload (rate-limited to prevent unauthenticated storage abuse)
 router.post('/upload', uploadLimiter, upload.single('image'), BuybackRequestController.uploadDeviceImage);
 
-// Customer endpoints
-router.post('/', authenticateCustomer, BuybackRequestController.submitRequest);
+// Customer endpoints (submit allows both logged-in customers and guest bookings; track supports public booking-code lookup)
+router.post('/', optionalAuthenticateCustomer, BuybackRequestController.submitRequest);
+router.get('/track/:requestNumber', BuybackRequestController.trackByRequestNumber);
 router.get('/my', authenticateCustomer, BuybackRequestController.getMyRequests);
 router.get('/my/:id', authenticateCustomer, BuybackRequestController.getMyRequestDetails);
 router.post('/my/:id/decision', authenticateCustomer, BuybackRequestController.handleCustomerOfferDecision);

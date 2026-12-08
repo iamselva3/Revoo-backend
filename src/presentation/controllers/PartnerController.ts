@@ -9,6 +9,8 @@ import { DoorstepPricing } from '../../infrastructure/pricing/DoorstepPricing.js
 import { TokenService, PARTNER_SESSION_HOURS } from '../../infrastructure/security/tokenService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import {
+  buildBuybackInvoicePdfAttachment,
+  customerDoorstepCheckDetailsEmail,
   doorstepCheckAlert,
   doorstepFinalizedInvoiceAdminAlert,
   partnerCredentialsEmail,
@@ -361,22 +363,33 @@ export class PartnerController {
       };
       await BuybackRequestModel.updateOne({ _id: request._id }, updateOps);
 
-      // Alert the Genie team immediately when partner closes the deal; customer's final invoice is sent
-      // once Admin verifies and clicks "Mark as Collected".
+      // Alert the Genie team and email all doorstep verification details directly to the customer
       const checkObj = check.toObject();
       const reqObj = request.toObject();
+      let customerEmail = reqObj.customerDetails?.email;
+      if (!customerEmail && reqObj.userId) {
+        const owner = await UserModel.findById(reqObj.userId).select('email').lean();
+        customerEmail = owner?.email;
+      }
+      const enrichedReq = customerEmail && !reqObj.customerDetails?.email
+        ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
+        : reqObj;
+
       if (outcome === 'AGREED') {
-        let customerEmail = reqObj.customerDetails?.email;
-        if (!customerEmail && reqObj.userId) {
-          const owner = await UserModel.findById(reqObj.userId).select('email').lean();
-          customerEmail = owner?.email;
-        }
-        const enrichedReq = customerEmail && !reqObj.customerDetails?.email
-          ? { ...reqObj, customerDetails: { ...(reqObj.customerDetails || {}), email: customerEmail } }
-          : reqObj;
         void NotificationService.emailAdmins(doorstepFinalizedInvoiceAdminAlert(checkObj, enrichedReq));
+        if (customerEmail) {
+          const baseMail = customerDoorstepCheckDetailsEmail(checkObj, enrichedReq);
+          const pdf = await buildBuybackInvoicePdfAttachment(enrichedReq, checkObj).catch((err) => {
+            console.error('[PartnerController] Failed generating doorstep invoice PDF:', err);
+            return null;
+          });
+          void NotificationService.emailCustomer(customerEmail, pdf ? { ...baseMail, attachments: [pdf] } : baseMail);
+        }
       } else {
-        void NotificationService.emailAdmins(doorstepCheckAlert(checkObj, reqObj));
+        void NotificationService.emailAdmins(doorstepCheckAlert(checkObj, enrichedReq));
+        if (customerEmail) {
+          void NotificationService.emailCustomer(customerEmail, customerDoorstepCheckDetailsEmail(checkObj, enrichedReq));
+        }
       }
 
       res.status(201).json({ success: true, message: 'Check saved.', data: check });

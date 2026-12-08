@@ -38,7 +38,7 @@ const mongoose_1 = __importStar(require("mongoose"));
 const types_js_1 = require("../../../shared/types.js");
 const BuybackRequestSchema = new mongoose_1.Schema({
     requestNumber: { type: String, required: true, unique: true, index: true },
-    userId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: false, index: true },
     customerDetails: {
         fullName: { type: String, required: true },
         phone: { type: String, required: true },

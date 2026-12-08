@@ -110,12 +110,12 @@ describe('Pickup partner app', () => {
     expect(booking.status).toBe(201);
     requestNumber = booking.body.data.requestNumber;
     requestId = booking.body.data._id;
-  });
+  }, 60000);
 
   afterAll(async () => {
     await mongoose.disconnect();
     await mongoServer.stop();
-  });
+  }, 30000);
 
   describe('Signing in', () => {
     test('no access until the admin sets a PIN', async () => {
@@ -357,13 +357,20 @@ describe('Pickup partner app', () => {
 
   describe('Admin', () => {
     test('sees every price reduced at the door, with the total', async () => {
-      // A second check that kept the price notifies the team as Deal closed by partner; customer invoice is held until admin marks Collected
+      // Confirming doorstep check notifies both team and customer (with all verification details + PDF),
+      // and Admin marking Collected sends the final collection invoice as well.
       const teamSpy = jest.spyOn(NotificationService, 'emailAdmins').mockResolvedValue(true);
       const sellerSpy = jest.spyOn(NotificationService, 'emailCustomer').mockResolvedValue(true);
       await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({ condition: customerAnswers, outcome: 'AGREED' });
       expect(teamSpy).toHaveBeenCalledTimes(1);
       expect(teamSpy.mock.calls[0][0].subject).toContain('Deal closed by partner');
-      expect(sellerSpy).not.toHaveBeenCalled();
+      expect(sellerSpy).toHaveBeenCalledWith(
+        'selva@genie.test',
+        expect.objectContaining({
+          subject: expect.stringContaining('Doorstep verification confirmed'),
+          attachments: expect.arrayContaining([expect.objectContaining({ filename: expect.stringContaining('GENIE-INV-') })]),
+        })
+      );
 
       // Admin verifies and clicks Mark as Collected -> transitions to COLLECTED and emails customer invoice
       const collectedRes = await asAdmin(request(app).put(`/api/v1/requests/admin/${requestId}/collection-status`)).send({ status: 'COLLECTED' });
@@ -592,6 +599,115 @@ describe('Pickup partner app', () => {
       expect(payRes.status).toBe(201);
       const afterPay = await BuybackRequestModel.findById(bAgreed.body.data._id).lean();
       expect(afterPay!.status).toBe(RequestStatus.PAYMENT_COMPLETED);
+    });
+
+    test('guest sell booking without login requires all contact + address fields, emails code, shares partner confirmation details, and supports tracking', async () => {
+      const custSpy = jest.spyOn(NotificationService, 'emailCustomer').mockResolvedValue(true);
+
+      // Missing email / alternate phone / area rejected cleanly for guest submissions
+      const missingEmail = await request(app).post('/api/v1/requests').send({
+        device: { brand: 'Apple', modelName: 'iPhone 15 Pro', modelId, variant: '256GB', variantId: variant256 },
+        modelId,
+        variantId: variant256,
+        conditions: customerAnswers,
+        pickupAddress: {
+          fullName: 'Guest Seller',
+          phone: '9845012345',
+          alternatePhone: '9962011122',
+          addressLine1: 'No. 42, North Mada Street',
+          addressLine2: 'Anna Nagar',
+          city: 'Chennai',
+          state: 'Tamil Nadu',
+          pincode: '600040',
+        },
+        scheduledPickupDate: '2026-12-10',
+        preferredTimeWindow: 'Morning (10:00 AM - 01:00 PM)',
+      });
+      expect(missingEmail.status).toBe(400);
+
+      const missingAltOrArea = await request(app).post('/api/v1/requests').send({
+        device: { brand: 'Apple', modelName: 'iPhone 15 Pro', modelId, variant: '256GB', variantId: variant256 },
+        modelId,
+        variantId: variant256,
+        conditions: customerAnswers,
+        pickupAddress: {
+          fullName: 'Guest Seller',
+          phone: '9845012345',
+          email: 'guest.seller@genie.test',
+          addressLine1: 'No. 42, North Mada Street',
+          city: 'Chennai',
+          state: 'Tamil Nadu',
+          pincode: '600040',
+        },
+        scheduledPickupDate: '2026-12-10',
+        preferredTimeWindow: 'Morning (10:00 AM - 01:00 PM)',
+      });
+      expect(missingAltOrArea.status).toBe(400);
+
+      // Valid guest booking succeeds without login and emails booking code to contact email
+      const created = await request(app).post('/api/v1/requests').send({
+        device: { brand: 'Apple', modelName: 'iPhone 15 Pro', modelId, variant: '256GB', variantId: variant256 },
+        modelId,
+        variantId: variant256,
+        conditions: customerAnswers,
+        pickupAddress: {
+          fullName: 'Guest Seller',
+          phone: '9845012345',
+          alternatePhone: '9962011122',
+          email: 'guest.seller@genie.test',
+          addressLine1: 'No. 42, North Mada Street',
+          addressLine2: 'Anna Nagar',
+          city: 'Chennai',
+          state: 'Tamil Nadu',
+          pincode: '600040',
+        },
+        scheduledPickupDate: '2026-12-10',
+        preferredTimeWindow: 'Morning (10:00 AM - 01:00 PM)',
+      });
+      expect(created.status).toBe(201);
+      const guestReqNum = created.body.data.requestNumber;
+      expect(created.body.data.userId).toBeUndefined();
+      expect(created.body.confirmationEmail).toBe('guest.seller@genie.test');
+      expect(custSpy).toHaveBeenCalledWith(
+        'guest.seller@genie.test',
+        expect.objectContaining({ subject: expect.stringContaining(guestReqNum) })
+      );
+      custSpy.mockClear();
+
+      // Delivery partner confirms doorstep check -> all details emailed to guest contact email
+      const checkRes = await asPartner(request(app).post(`/api/v1/partner/requests/${guestReqNum}/checks`)).send({
+        condition: { ...customerAnswers, touchGlassCondition: 'CRACKED_GLASS' },
+        outcome: 'AGREED',
+        imei: '352098765432109',
+        notes: 'Guest device verified at doorstep',
+      });
+      expect(checkRes.status).toBe(201);
+      expect(custSpy).toHaveBeenCalledWith(
+        'guest.seller@genie.test',
+        expect.objectContaining({
+          subject: expect.stringContaining(`Doorstep verification confirmed ${guestReqNum}`),
+          attachments: expect.arrayContaining([expect.objectContaining({ filename: expect.stringContaining('GENIE-INV-') })]),
+        })
+      );
+      const guestDoorstepFields = custSpy.mock.calls[0][1].fields;
+      expect(guestDoorstepFields).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ label: 'Request number', value: guestReqNum }),
+          expect.objectContaining({ label: 'Pickup partner', value: expect.stringContaining('Karthik R') }),
+          expect.objectContaining({ label: 'IMEI / serial', value: '352098765432109' }),
+          expect.objectContaining({ label: 'What changed' }),
+          expect.objectContaining({ label: 'Checked condition' }),
+        ])
+      );
+      custSpy.mockRestore();
+
+      // Guest can track booking status via public booking number without exposing PII
+      const trackRes = await request(app).get(`/api/v1/requests/track/${guestReqNum}`);
+      expect(trackRes.status).toBe(200);
+      expect(trackRes.body.data.requestNumber).toBe(guestReqNum);
+      expect(trackRes.body.data.customer).toBeUndefined();
+      expect(trackRes.body.data.customerDetails).toBeUndefined();
+      expect(trackRes.body.data.pickupAddress).toEqual({ city: 'Chennai', state: 'Tamil Nadu', pincode: '600040' });
     });
 
     test('switching access off signs the partner out at once', async () => {

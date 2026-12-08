@@ -9,8 +9,9 @@ const types_js_1 = require("../../shared/types.js");
 const router = (0, express_1.Router)();
 // File upload (rate-limited to prevent unauthenticated storage abuse)
 router.post('/upload', rateLimiter_middleware_js_1.uploadLimiter, StorageService_js_1.upload.single('image'), BuybackRequestController_js_1.BuybackRequestController.uploadDeviceImage);
-// Customer endpoints
-router.post('/', auth_middleware_js_1.authenticateCustomer, BuybackRequestController_js_1.BuybackRequestController.submitRequest);
+// Customer endpoints (submit allows both logged-in customers and guest bookings; track supports public booking-code lookup)
+router.post('/', auth_middleware_js_1.optionalAuthenticateCustomer, BuybackRequestController_js_1.BuybackRequestController.submitRequest);
+router.get('/track/:requestNumber', BuybackRequestController_js_1.BuybackRequestController.trackByRequestNumber);
 router.get('/my', auth_middleware_js_1.authenticateCustomer, BuybackRequestController_js_1.BuybackRequestController.getMyRequests);
 router.get('/my/:id', auth_middleware_js_1.authenticateCustomer, BuybackRequestController_js_1.BuybackRequestController.getMyRequestDetails);
 router.post('/my/:id/decision', auth_middleware_js_1.authenticateCustomer, BuybackRequestController_js_1.BuybackRequestController.handleCustomerOfferDecision);

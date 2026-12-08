@@ -466,8 +466,9 @@ describe('REVOO Backend Integration Tests', () => {
       expect(res.body.data?.tokens).toBeUndefined();
     });
 
-    test('POST /api/v1/auth/customer/google - Authenticates new Google customer from a verified ID token', async () => {
+    test('POST /api/v1/auth/customer/google - Authenticates new Google customer from a verified ID token without sending OTP email', async () => {
       jest.spyOn(GoogleAuthService, 'verifyGoogleIdToken').mockResolvedValue(verifiedGoogleUser);
+      const otpSpy = jest.spyOn(NotificationService, 'sendOtp');
       const res = await request(app).post('/api/v1/auth/customer/google').send({ idToken: 'signed.google.jwt' });
 
       expect(res.status).toBe(200);
@@ -476,6 +477,7 @@ describe('REVOO Backend Integration Tests', () => {
       expect(res.body.data.user.authProvider).toBe('google');
       expect(res.body.data.tokens.accessToken).toBeDefined();
       expect(res.body.data.tokens.refreshToken).toBeDefined();
+      expect(otpSpy).not.toHaveBeenCalled();
     });
 
     test('POST /api/v1/auth/customer/google - Re-authenticating existing user retains Google ID', async () => {

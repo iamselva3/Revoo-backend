@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.authenticatePartner = exports.requireAdminRoles = exports.authenticateAdmin = exports.authenticateCustomer = void 0;
+exports.authenticatePartner = exports.requireAdminRoles = exports.authenticateAdmin = exports.optionalAuthenticateCustomer = exports.authenticateCustomer = void 0;
 const types_js_1 = require("../../shared/types.js");
 const tokenService_js_1 = require("../../infrastructure/security/tokenService.js");
 const Employee_js_1 = require("../../infrastructure/database/models/Employee.js");
@@ -38,6 +38,17 @@ const authenticateCustomer = async (req, res, next) => {
     }
 };
 exports.authenticateCustomer = authenticateCustomer;
+/**
+ * Allows guest requests without an Authorization header while still validating
+ * Bearer tokens (returning 401 on expired/invalid tokens) when a logged-in client sends one.
+ */
+const optionalAuthenticateCustomer = async (req, res, next) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader)
+        return next();
+    return (0, exports.authenticateCustomer)(req, res, next);
+};
+exports.optionalAuthenticateCustomer = optionalAuthenticateCustomer;
 const authenticateAdmin = async (req, res, next) => {
     try {
         const authHeader = req.headers.authorization;

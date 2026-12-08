@@ -447,6 +447,61 @@ export const customerDoorstepInvoiceEmail = (check: any, r: any): AdminAlert => 
   };
 };
 
+/** Full doorstep verification confirmation email sent to the customer right when the delivery partner submits the check. */
+export const customerDoorstepCheckDetailsEmail = (check: any, r: any): AdminAlert => {
+  const device = deviceName(check.device?.brandName, check.device?.modelName);
+  const sellerName = r?.customerDetails?.fullName?.trim();
+  const isAgreed = check.outcome === 'AGREED';
+  const invoiceNo = isAgreed ? saleInvoiceNumber(check.requestNumber) : undefined;
+  const diff = Number(check.difference) || 0;
+  const priceNote = diff === 0 ? 'Unchanged' : diff < 0 ? `Reduced by ${rupees(-diff)}` : `Raised by ${rupees(diff)}`;
+  const partnerLabel = [check.partnerName, check.partnerCode].filter(Boolean).join(' · ');
+
+  return {
+    badge: isAgreed ? 'DOORSTEP VERIFIED' : check.outcome === 'DECLINED' ? 'OFFER DECLINED' : 'PICKUP CANCELLED',
+    highlight: {
+      label: isAgreed ? 'Booking & Invoice Reference' : 'Booking Reference',
+      value: invoiceNo ? `${check.requestNumber} · ${invoiceNo}` : check.requestNumber,
+      accentLabel: isAgreed ? 'Confirmed Amount' : 'Checked Quote',
+      accentValue: rupees(check.finalAmount),
+    },
+    greeting: sellerName ? `Hi ${sellerName},` : 'Hello,',
+    subject: isAgreed
+      ? `Doorstep verification confirmed ${check.requestNumber}: ${device} · ${rupees(check.finalAmount)}`
+      : `Doorstep verification update ${check.requestNumber}: ${device} (${OUTCOME_LABELS[check.outcome] || check.outcome})`,
+    intro: isAgreed
+      ? `Our pickup partner (${check.partnerName}) has completed your doorstep device verification for ${device}. All verification details and your provisional invoice (${invoiceNo}) are attached below.`
+      : `Our pickup partner (${check.partnerName}) has recorded the doorstep check for ${device}. A complete summary of the inspection is below.`,
+    replyTo: config.email.supportEmail,
+    fields: [
+      { label: 'Request number', value: check.requestNumber },
+      ...(invoiceNo ? [{ label: 'Invoice number', value: invoiceNo }] : []),
+      { label: 'Pickup partner', value: partnerLabel },
+      { label: 'Customer name', value: r?.customerDetails?.fullName },
+      phoneField('Phone', r?.customerDetails?.phone),
+      phoneField('Alternative phone', r?.customerDetails?.alternatePhone),
+      { label: 'Pickup address', value: formatPickupAddress(r?.pickupAddress) },
+      { label: 'Device', value: [device, storageSummary(check)].filter(Boolean).join(' · ') },
+      { label: 'IMEI / serial', value: check.imei },
+      { label: 'Quoted price', value: rupees(check.quotedAmount) },
+      { label: 'Final verified price', value: rupees(check.finalAmount) },
+      { label: 'Price adjustment', value: priceNote },
+      { label: 'What changed', value: changeLines(check) },
+      { label: 'Checked condition', value: formatCheckedCondition(check.checkedCondition) },
+      { label: 'Checked price breakdown', value: formatCheckedBreakdown(check.checkedBreakdown) },
+      { label: 'Verification result', value: [OUTCOME_LABELS[check.outcome] || check.outcome, check.notBuyableReason].filter(Boolean).join(': ') },
+      { label: 'Payout method', value: payout(r?.payoutDetails) },
+      { label: 'Partner notes', value: check.notes },
+      { label: 'Verified on', value: submittedAt(check.createdAt ? new Date(check.createdAt) : undefined) },
+      emailField('Support email', config.email.supportEmail),
+    ],
+    link: check.requestNumber
+      ? { label: 'Track pickup status', url: `${config.adminAlerts.webUrl}/track?id=${encodeURIComponent(check.requestNumber)}` }
+      : undefined,
+    footer: `Sent by Genie · Support: ${config.email.supportEmail}`,
+  };
+};
+
 /** Generates a PDF attachment for a customer collection / payout invoice email. */
 export async function buildBuybackInvoicePdfAttachment(
   r: any,
@@ -515,12 +570,14 @@ export const customerPickupConfirmationEmail = (r: any): AdminAlert => {
     },
     greeting: name ? `Hi ${name},` : 'Hello,',
     subject: `Pickup booking confirmed ${r.requestNumber}: ${device}${storage ? ` (${storage})` : ''}${amount ? ` · ${amount}` : ''}`,
-    intro: 'Thank you for booking a free doorstep pickup with Genie. Here are your booking details.',
+    intro: 'Thank you for booking a free doorstep pickup with Genie. Your booking number and pickup details are below — once our pickup partner confirms verification at your doorstep, all updated details will also be emailed to you.',
     replyTo: config.email.supportEmail,
     fields: [
       { label: 'Request number', value: r.requestNumber },
       { label: 'Device', value: [device, storage].filter(Boolean).join(' · ') },
       { label: 'Indicative valuation', value: amount },
+      phoneField('Phone', r.customerDetails?.phone),
+      phoneField('Alternative phone', r.customerDetails?.alternatePhone),
       { label: 'Pickup schedule', value: uniqueWhen },
       { label: 'Pickup address', value: address },
       { label: 'Payout preference', value: payout(r.payoutDetails) },

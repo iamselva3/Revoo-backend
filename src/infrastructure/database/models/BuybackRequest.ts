@@ -3,7 +3,7 @@ import { RequestStatus } from '../../../shared/types.js';
 
 export interface IBuybackRequestDocument extends Document {
   requestNumber: string; // e.g. "REV-2026-1001"
-  userId: Types.ObjectId;
+  userId?: Types.ObjectId;
   customerDetails: {
     fullName: string;
     phone: string;
@@ -103,7 +103,7 @@ export interface IBuybackRequestDocument extends Document {
 const BuybackRequestSchema = new Schema<IBuybackRequestDocument>(
   {
     requestNumber: { type: String, required: true, unique: true, index: true },
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: false, index: true },
     customerDetails: {
       fullName: { type: String, required: true },
       phone: { type: String, required: true },
