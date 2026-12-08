@@ -10,17 +10,6 @@ const User_js_1 = require("../database/models/User.js");
 const tokenService_js_1 = require("./tokenService.js");
 const index_js_1 = require("../../config/index.js");
 const types_js_1 = require("../../shared/types.js");
-/**
- * Per-device customer sessions.
- *
- * Each sign-in creates its own session (stored on the user), so signing in on the phone app or
- * another browser never invalidates an existing one. Refresh tokens carry the session id (`sid`)
- * and rotate on every use:
- *   - presenting the current token rotates it;
- *   - presenting the token rotated away within GRACE_MS is accepted too, which absorbs
- *     two tabs/requests refreshing at the same moment;
- *   - presenting any older token is treated as token reuse and ends that one session only.
- */
 class CustomerSessionService {
     static MAX_SESSIONS = 10;
     static GRACE_MS = 2 * 60 * 1000;
@@ -40,12 +29,18 @@ class CustomerSessionService {
     static accessTokenFor(user, sid) {
         return tokenService_js_1.TokenService.generateCustomerTokenPair(CustomerSessionService.payloadFor(user), sid).accessToken;
     }
-    /** Creates a new device session and returns its token pair. */
-    static async issue(user, userAgent) {
+    /** Creates a new device session and returns its token pair (recording login method & timestamp on interactive sign-ins). */
+    static async issue(user, userAgent, loginMethod) {
         const sid = crypto_1.default.randomUUID();
         const pair = tokenService_js_1.TokenService.generateCustomerTokenPair(CustomerSessionService.payloadFor(user), sid);
         const now = new Date();
         await User_js_1.UserModel.updateOne({ _id: user._id }, {
+            ...(loginMethod
+                ? {
+                    $set: { lastLoginAt: now, lastLoginMethod: loginMethod },
+                    $inc: { loginCount: 1 },
+                }
+                : {}),
             $push: {
                 sessions: {
                     $each: [

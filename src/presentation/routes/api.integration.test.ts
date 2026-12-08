@@ -1224,5 +1224,55 @@ describe('REVOO Backend Integration Tests', () => {
       expect(orderRes.body.data.status).toBe('CONFIRMED');
     });
   });
+
+  describe('Admin Customer Logins Directory', () => {
+    test('GET /api/v1/dashboard/customers requires admin auth and lists customers with login methods without exposing secrets', async () => {
+      const noAuth = await request(app).get('/api/v1/dashboard/customers');
+      expect(noAuth.status).toBe(401);
+
+      const custLogin = await request(app)
+        .post('/api/v1/auth/customer/login-password')
+        .send({ identifier: 'ananya@revoo.test', password: 'SecurePassword123!' });
+      const custToken = custLogin.body.data.tokens.accessToken;
+
+      const custDenied = await request(app)
+        .get('/api/v1/dashboard/customers')
+        .set('Authorization', `Bearer ${custToken}`);
+      expect(custDenied.status).toBe(403);
+
+      const res = await request(app)
+        .get('/api/v1/dashboard/customers')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.summary.totalUsers).toBeGreaterThanOrEqual(3);
+      expect(res.body.summary.byMethod.GOOGLE).toBeGreaterThanOrEqual(1);
+      expect(res.body.summary.byMethod.EMAIL_OTP).toBeGreaterThanOrEqual(1);
+      expect(res.body.summary.byMethod.PASSWORD).toBeGreaterThanOrEqual(1);
+      expect(res.body.summary.currentlySignedIn).toBeGreaterThanOrEqual(1);
+
+      const serialized = JSON.stringify(res.body.data);
+      expect(serialized).not.toContain('passwordHash');
+      expect(serialized).not.toContain('refreshTokenHash');
+      expect(serialized).not.toContain('prevHash');
+
+      // Filter strictly by GOOGLE OAuth logins
+      const googleRes = await request(app)
+        .get('/api/v1/dashboard/customers?method=GOOGLE')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(googleRes.status).toBe(200);
+      expect(googleRes.body.data.length).toBeGreaterThanOrEqual(1);
+      expect(googleRes.body.data.every((u: any) => u.authMethod === 'GOOGLE')).toBe(true);
+
+      // Filter strictly by EMAIL_OTP logins + search
+      const emailRes = await request(app)
+        .get('/api/v1/dashboard/customers?method=EMAIL_OTP&search=otp.tester')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(emailRes.status).toBe(200);
+      expect(emailRes.body.data.length).toBe(1);
+      expect(emailRes.body.data[0].authMethod).toBe('EMAIL_OTP');
+      expect(emailRes.body.data[0].email).toBe('otp.tester@example.com');
+    });
+  });
 });
 

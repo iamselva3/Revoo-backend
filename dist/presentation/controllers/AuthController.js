@@ -228,6 +228,7 @@ class AuthController {
                 user = await User_js_1.UserModel.create({
                     ...(channel === 'EMAIL' ? { email: normalizedDest } : { phone: normalizedDest }),
                     fullName: cleanFullName || (channel === 'EMAIL' ? normalizedDest.split('@')[0] : 'Revoo User'),
+                    authProvider: channel === 'EMAIL' ? 'email_otp' : 'whatsapp_otp',
                     isVerified: true,
                     status: types_js_1.UserStatus.ACTIVE,
                 });
@@ -245,7 +246,7 @@ class AuthController {
                 }
                 await user.save();
             }
-            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
+            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'), channel === 'EMAIL' ? 'EMAIL_OTP' : 'WHATSAPP_OTP');
             res.status(200).json({
                 success: true,
                 message: 'Authentication successful.',
@@ -307,7 +308,7 @@ class AuthController {
                 return next(new types_js_1.AppError('Your account has been deactivated. Please contact support.', 403));
             }
             await user.save();
-            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
+            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'), 'PASSWORD');
             res.status(200).json({
                 success: true,
                 message: 'Sign in successful.',
@@ -396,7 +397,7 @@ class AuthController {
                 referralPoints: referrerUser ? 1000 : 500, // 500 welcome points + 500 referral bonus if referred
                 referredBy: referrerUser?.referralCode,
             });
-            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
+            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'), 'PASSWORD');
             res.status(201).json({
                 success: true,
                 message: 'Account created successfully.',
@@ -489,7 +490,7 @@ class AuthController {
                 user.isVerified = true;
                 await user.save();
             }
-            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'));
+            const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'), 'GOOGLE');
             res.status(200).json({
                 success: true,
                 message: 'Google Sign-in successful.',

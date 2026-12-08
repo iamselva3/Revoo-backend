@@ -21,6 +21,9 @@ export interface IUserDocument extends Document {
   passwordHash?: string;
   authProvider?: string;
   googleId?: string;
+  lastLoginAt?: Date;
+  lastLoginMethod?: 'GOOGLE' | 'EMAIL_OTP' | 'WHATSAPP_OTP' | 'PASSWORD' | string;
+  loginCount?: number;
   refreshTokenHash?: string;
   /** One entry per signed-in device/browser, so signing in elsewhere never logs this one out. */
   sessions?: Array<{
@@ -57,6 +60,9 @@ const UserSchema = new Schema<IUserDocument>(
     passwordHash: { type: String, select: false },
     authProvider: { type: String, default: 'local' },
     googleId: { type: String, sparse: true, index: true },
+    lastLoginAt: { type: Date },
+    lastLoginMethod: { type: String, trim: true },
+    loginCount: { type: Number, default: 0 },
     refreshTokenHash: { type: String, select: false },
     sessions: {
       type: [

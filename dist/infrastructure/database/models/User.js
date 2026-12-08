@@ -56,6 +56,9 @@ const UserSchema = new mongoose_1.Schema({
     passwordHash: { type: String, select: false },
     authProvider: { type: String, default: 'local' },
     googleId: { type: String, sparse: true, index: true },
+    lastLoginAt: { type: Date },
+    lastLoginMethod: { type: String, trim: true },
+    loginCount: { type: Number, default: 0 },
     refreshTokenHash: { type: String, select: false },
     sessions: {
         type: [

@@ -16,6 +16,8 @@ import { UserStatus } from '../../shared/types.js';
  *     two tabs/requests refreshing at the same moment;
  *   - presenting any older token is treated as token reuse and ends that one session only.
  */
+export type CustomerLoginMethod = 'GOOGLE' | 'EMAIL_OTP' | 'WHATSAPP_OTP' | 'PASSWORD';
+
 export class CustomerSessionService {
   static readonly MAX_SESSIONS = 10;
   static readonly GRACE_MS = 2 * 60 * 1000;
@@ -48,10 +50,11 @@ export class CustomerSessionService {
     return TokenService.generateCustomerTokenPair(CustomerSessionService.payloadFor(user), sid).accessToken;
   }
 
-  /** Creates a new device session and returns its token pair. */
+  /** Creates a new device session and returns its token pair (recording login method & timestamp on interactive sign-ins). */
   static async issue(
     user: { _id: any; phone?: string; email?: string },
-    userAgent?: string
+    userAgent?: string,
+    loginMethod?: CustomerLoginMethod
   ): Promise<{ accessToken: string; refreshToken: string }> {
     const sid = crypto.randomUUID();
     const pair = TokenService.generateCustomerTokenPair(CustomerSessionService.payloadFor(user), sid);
@@ -60,6 +63,12 @@ export class CustomerSessionService {
     await UserModel.updateOne(
       { _id: user._id },
       {
+        ...(loginMethod
+          ? {
+              $set: { lastLoginAt: now, lastLoginMethod: loginMethod },
+              $inc: { loginCount: 1 },
+            }
+          : {}),
         $push: {
           sessions: {
             $each: [

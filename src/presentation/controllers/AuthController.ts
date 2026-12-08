@@ -289,6 +289,7 @@ export class AuthController {
         user = await UserModel.create({
           ...(channel === 'EMAIL' ? { email: normalizedDest } : { phone: normalizedDest }),
           fullName: cleanFullName || (channel === 'EMAIL' ? normalizedDest.split('@')[0] : 'Revoo User'),
+          authProvider: channel === 'EMAIL' ? 'email_otp' : 'whatsapp_otp',
           isVerified: true,
           status: UserStatus.ACTIVE,
         });
@@ -306,7 +307,11 @@ export class AuthController {
         await user.save();
       }
 
-      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'));
+      const tokenPair = await CustomerSessionService.issue(
+        user,
+        req.get('user-agent'),
+        channel === 'EMAIL' ? 'EMAIL_OTP' : 'WHATSAPP_OTP'
+      );
 
       res.status(200).json({
         success: true,
@@ -375,7 +380,7 @@ export class AuthController {
       }
 
       await user.save();
-      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'));
+      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'), 'PASSWORD');
 
       res.status(200).json({
         success: true,
@@ -473,7 +478,7 @@ export class AuthController {
         referredBy: referrerUser?.referralCode,
       });
 
-      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'));
+      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'), 'PASSWORD');
 
       res.status(201).json({
         success: true,
@@ -571,7 +576,7 @@ export class AuthController {
         await user.save();
       }
 
-      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'));
+      const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'), 'GOOGLE');
 
       res.status(200).json({
         success: true,
