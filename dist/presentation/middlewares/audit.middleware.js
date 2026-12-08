@@ -4,8 +4,8 @@ exports.logAuditEvent = logAuditEvent;
 const AuditLog_js_1 = require("../../infrastructure/database/models/AuditLog.js");
 async function logAuditEvent(params) {
     try {
-        const ipAddress = params.req.headers['x-forwarded-for'] || params.req.socket.remoteAddress || '';
-        const userAgent = params.req.headers['user-agent'] || '';
+        const ipAddress = params.req?.headers?.['x-forwarded-for'] || params.req?.socket?.remoteAddress || '';
+        const userAgent = params.req?.headers?.['user-agent'] || '';
         await AuditLog_js_1.AuditLogModel.create({
             actorType: params.actorType,
             actorId: params.actorId,

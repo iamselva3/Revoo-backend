@@ -17,6 +17,7 @@ const BuybackRequest_js_1 = require("./infrastructure/database/models/BuybackReq
 const Invoice_js_1 = require("./infrastructure/database/models/Invoice.js");
 const Employee_js_1 = require("./infrastructure/database/models/Employee.js");
 const DoorstepCheck_js_1 = require("./infrastructure/database/models/DoorstepCheck.js");
+const TurncashAutoSyncService_js_1 = require("./infrastructure/pricing/turncash/TurncashAutoSyncService.js");
 async function bootstrap() {
     try {
         console.log('[REVOO Server] Initializing platform backend...');
@@ -85,9 +86,12 @@ async function bootstrap() {
             console.log(`[REVOO Server] Health check: http://localhost:${index_js_1.config.port}/api/v1/health`);
             // Large catalogue seed runs after the server is accepting traffic (once per data version)
             void (0, phoneCatalogSeed_js_1.runPhoneCatalogSeedIfNeeded)();
+            // Twice-daily automatic Turncash scan & price update (11:00 AM & 6:00 PM IST)
+            TurncashAutoSyncService_js_1.TurncashAutoSyncService.startScheduler();
         });
         const shutdown = async (signal) => {
             console.log(`\n[REVOO Server] Received ${signal}. Gracefully shutting down...`);
+            TurncashAutoSyncService_js_1.TurncashAutoSyncService.stopScheduler();
             server.close(() => {
                 console.log('[REVOO Server] HTTP server closed.');
                 process.exit(0);

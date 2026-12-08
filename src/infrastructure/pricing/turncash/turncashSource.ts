@@ -15,6 +15,8 @@
  * their script updates it in the browser, which is why the HTML prices are not compared.)
  */
 
+import crypto from 'node:crypto';
+
 export const TURNCASH_BASE = 'https://www.turncash.in';
 const USER_AGENT = 'Mozilla/5.0 (compatible; GeniePriceCheck/1.0; +https://genietn.in)';
 const PAGE_TIMEOUT_MS = 20_000;
@@ -199,4 +201,27 @@ export async function readTurncashPrices(fetcher: Fetcher = fetchText): Promise<
     brandPages: brandSlugs.length,
     modelsOnPages,
   };
+}
+
+/**
+ * Lightweight 1-request probe against turncash.in/pricing.json used by the 1-minute live sync
+ * so all 22 brand pages are only scraped when Turncash actually changed its price list.
+ */
+export async function checkTurncashPricingRevision(
+  fetcher: Fetcher = fetchText
+): Promise<{ revision: number | null; hash: string; probeKey: string }> {
+  const raw = await fetcher(`${TURNCASH_BASE}/pricing.json?t=${Date.now()}`);
+  let pricing: any;
+  try {
+    pricing = JSON.parse(raw);
+  } catch {
+    throw new TurncashReadError("turncash.in's price list couldn't be read.");
+  }
+  if (!pricing || typeof pricing.values !== 'object' || pricing.values === null) {
+    throw new TurncashReadError("turncash.in's price list has changed format.");
+  }
+  const revision = Number.isFinite(Number(pricing.revision)) ? Number(pricing.revision) : null;
+  const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+  const probeKey = `${revision ?? 'na'}:${hash}`;
+  return { revision, hash, probeKey };
 }

@@ -12,6 +12,8 @@ router.get('/history/:modelId', authenticateAdmin, PricingController.getPricingH
 
 // Turncash price check: scan turncash.in now, compare every phone price, update the chosen ones
 const priceAdmin = [authenticateAdmin, requireAdminRoles(AdminRole.ADMIN)];
+router.get('/turncash/auto-sync', ...priceAdmin, PriceSyncController.getAutoSync);
+router.put('/turncash/auto-sync', ...priceAdmin, PriceSyncController.setAutoSync);
 router.post('/turncash/scan', ...priceAdmin, PriceSyncController.scan);
 router.get('/turncash/syncs', ...priceAdmin, PriceSyncController.list);
 router.get('/turncash/syncs/:id', ...priceAdmin, PriceSyncController.get);

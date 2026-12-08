@@ -15,9 +15,14 @@
  * prices equal this rebuild. (The pre-built HTML of a brand page can be older than pricing.json;
  * their script updates it in the browser, which is why the HTML prices are not compared.)
  */
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.fetchText = exports.TurncashReadError = exports.TURNCASH_BASE = void 0;
 exports.readTurncashPrices = readTurncashPrices;
+exports.checkTurncashPricingRevision = checkTurncashPricingRevision;
+const node_crypto_1 = __importDefault(require("node:crypto"));
 exports.TURNCASH_BASE = 'https://www.turncash.in';
 const USER_AGENT = 'Mozilla/5.0 (compatible; GeniePriceCheck/1.0; +https://genietn.in)';
 const PAGE_TIMEOUT_MS = 20_000;
@@ -171,5 +176,26 @@ async function readTurncashPrices(fetcher = exports.fetchText) {
         brandPages: brandSlugs.length,
         modelsOnPages,
     };
+}
+/**
+ * Lightweight 1-request probe against turncash.in/pricing.json used by the 1-minute live sync
+ * so all 22 brand pages are only scraped when Turncash actually changed its price list.
+ */
+async function checkTurncashPricingRevision(fetcher = exports.fetchText) {
+    const raw = await fetcher(`${exports.TURNCASH_BASE}/pricing.json?t=${Date.now()}`);
+    let pricing;
+    try {
+        pricing = JSON.parse(raw);
+    }
+    catch {
+        throw new TurncashReadError("turncash.in's price list couldn't be read.");
+    }
+    if (!pricing || typeof pricing.values !== 'object' || pricing.values === null) {
+        throw new TurncashReadError("turncash.in's price list has changed format.");
+    }
+    const revision = Number.isFinite(Number(pricing.revision)) ? Number(pricing.revision) : null;
+    const hash = node_crypto_1.default.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+    const probeKey = `${revision ?? 'na'}:${hash}`;
+    return { revision, hash, probeKey };
 }
 //# sourceMappingURL=turncashSource.js.map

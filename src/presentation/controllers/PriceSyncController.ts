@@ -6,6 +6,7 @@ import { StorageVariantModel } from '../../infrastructure/database/models/Storag
 import { PriceSyncModel, PriceSyncModelWrite } from '../../infrastructure/database/models/PriceSync.js';
 import { readTurncashPrices, TurncashReadError } from '../../infrastructure/pricing/turncash/turncashSource.js';
 import { matchTurncash } from '../../infrastructure/pricing/turncash/turncashMatch.js';
+import { TurncashAutoSyncService } from '../../infrastructure/pricing/turncash/TurncashAutoSyncService.js';
 import { AppError } from '../../shared/types.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
@@ -28,9 +29,9 @@ const validId = (id: unknown) => typeof id === 'string' && mongoose.Types.Object
 const SUMMARY_FIELDS = 'status scannedAt scannedBy turncash.revision summary applied.at applied.by applied.count undone.at undone.by undone.restored createdAt';
 
 export class PriceSyncController {
-  /** Reads turncash.in now, compares every phone price with ours and saves the result (changes nothing). */
-  public static async scan(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
-    if (scanRunning) return next(new AppError('A Turncash scan is already running. Please wait for it to finish.', 409));
+  /** Core Turncash scan logic shared by the HTTP handler and the scheduled auto-sync. */
+  public static async runScan(scannedBy: { adminId?: string; name?: string }) {
+    if (scanRunning) throw new AppError('A Turncash scan is already running. Please wait for it to finish.', 409);
     scanRunning = true;
     try {
       let snapshot;
@@ -68,7 +69,7 @@ export class PriceSyncController {
       const sync = await PriceSyncModel.create({
         status: 'SCANNED',
         scannedAt: snapshot.fetchedAt,
-        scannedBy: actor(req),
+        scannedBy,
         turncash: {
           revision: snapshot.revision,
           catalogue: snapshot.catalogue,
@@ -101,11 +102,19 @@ export class PriceSyncController {
       // Housekeeping: scans nobody applied, after a month (they never changed anything)
       await PriceSyncModel.deleteMany({ status: 'SCANNED', scannedAt: { $lt: new Date(Date.now() - KEEP_UNAPPLIED_DAYS * 86_400_000) } });
 
+      return sync;
+    } finally {
+      scanRunning = false;
+    }
+  }
+
+  /** Reads turncash.in now, compares every phone price with ours and saves the result (changes nothing). */
+  public static async scan(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const sync = await PriceSyncController.runScan(actor(req));
       res.status(201).json({ success: true, data: sync });
     } catch (err) {
       next(err);
-    } finally {
-      scanRunning = false;
     }
   }
 
@@ -129,6 +138,127 @@ export class PriceSyncController {
     }
   }
 
+  /** Core price-update logic shared by manual Apply and scheduled Auto-Sync. */
+  public static async applyChanges(
+    syncId: string,
+    variantIds: string[],
+    appliedBy: { adminId?: string; name?: string },
+    req?: AuthenticatedAdminRequest
+  ) {
+    const fresh = new Date(Date.now() - SCAN_VALID_MINUTES * 60_000);
+    const sync = await PriceSyncModel.findOneAndUpdate(
+      { _id: syncId, status: 'SCANNED', scannedAt: { $gte: fresh } },
+      { $set: { status: 'APPLYING' } },
+      { new: true }
+    );
+    if (!sync) {
+      const existing = await PriceSyncModel.findById(syncId).select('status scannedAt').lean();
+      if (!existing) throw new AppError('Scan not found.', 404);
+      if (existing.status !== 'SCANNED') throw new AppError('This scan was already used to update prices.', 409);
+      throw new AppError(`This scan is more than ${SCAN_VALID_MINUTES} minutes old and Turncash may have changed since. Scan again.`, 409);
+    }
+
+    try {
+      const wanted = new Set(variantIds.map(String));
+      const chosen = sync.changes.filter((c) => wanted.has(String(c.variantId)));
+      if (chosen.length === 0) throw new AppError('None of the chosen prices are in this scan.', 400);
+
+      const modelIds = [...new Set(chosen.map((c) => String(c.modelId)))];
+      const [models, variants] = await Promise.all([
+        SmartphoneModel.find({ _id: { $in: modelIds } }).select('name basePrice').lean(),
+        StorageVariantModel.find({ modelId: { $in: modelIds } }).select('modelId capacity priceModifier isPublished').lean(),
+      ]);
+      const modelById = new Map(models.map((m) => [String(m._id), m]));
+
+      const skipped: Array<{ variantId: any; modelName: string; variant: string; reason: string }> = [];
+      const writes: PriceSyncModelWrite[] = [];
+      let count = 0;
+
+      for (const modelId of modelIds) {
+        const model = modelById.get(modelId);
+        const mine = chosen.filter((c) => String(c.modelId) === modelId);
+        if (!model) {
+          for (const c of mine) skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Phone no longer in the catalogue' });
+          continue;
+        }
+        const all = variants.filter((v) => String(v.modelId) === modelId);
+        const price = new Map(all.map((v) => [String(v._id), priceOf(model.basePrice, v.priceModifier)]));
+        const target = new Map<string, number>();
+        for (const c of mine) {
+          const v = all.find((x) => String(x._id) === String(c.variantId));
+          if (!v || v.isPublished === false) {
+            skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Variant no longer listed' });
+          } else if (price.get(String(v._id)) !== c.ourPrice) {
+            skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Price was changed after the scan' });
+          } else if (!Number.isInteger(c.turncashPrice) || c.turncashPrice <= 0) {
+            skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Turncash price is not valid' });
+          } else {
+            target.set(String(v._id), c.turncashPrice);
+          }
+        }
+        if (target.size === 0) continue;
+
+        // Base price = the lowest variant price; every other variant keeps its exact price
+        const after = new Map(all.map((v) => [String(v._id), target.get(String(v._id)) ?? price.get(String(v._id))!]));
+        const basePriceAfter = Math.min(...after.values());
+        const write: PriceSyncModelWrite = {
+          modelId: model._id as any,
+          modelName: model.name,
+          basePriceBefore: Number(model.basePrice) || 0,
+          basePriceAfter,
+          variants: [],
+        };
+        for (const v of all) {
+          const modifierBefore = Number(v.priceModifier) || 0;
+          const modifierAfter = after.get(String(v._id))! - basePriceAfter;
+          if (modifierBefore !== modifierAfter || target.has(String(v._id))) {
+            write.variants.push({
+              variantId: v._id as any,
+              capacity: v.capacity,
+              modifierBefore,
+              modifierAfter,
+              priceBefore: price.get(String(v._id))!,
+              priceAfter: after.get(String(v._id))!,
+            });
+          }
+        }
+        writes.push(write);
+        count += target.size;
+      }
+
+      // Record what will change first, so it can always be undone
+      sync.applied = { at: new Date(), by: appliedBy, count, skipped, models: writes } as any;
+      await sync.save();
+
+      if (writes.length > 0) {
+        await SmartphoneModel.bulkWrite(writes.map((w) => ({ updateOne: { filter: { _id: w.modelId }, update: { $set: { basePrice: w.basePriceAfter } } } })));
+        const variantOps = writes.flatMap((w) =>
+          w.variants.filter((v) => v.modifierBefore !== v.modifierAfter).map((v) => ({ updateOne: { filter: { _id: v.variantId }, update: { $set: { priceModifier: v.modifierAfter } } } }))
+        );
+        if (variantOps.length > 0) await StorageVariantModel.bulkWrite(variantOps);
+      }
+      sync.status = 'APPLIED';
+      await sync.save();
+
+      await logAuditEvent({
+        req,
+        actorType: appliedBy.adminId ? 'ADMIN' : 'SYSTEM',
+        actorId: appliedBy.adminId || undefined,
+        actorEmail: req?.admin?.email || 'autosync@genietn.in',
+        action: 'TURNCASH_PRICE_UPDATE',
+        resourceType: 'PriceSync',
+        resourceId: String(sync._id),
+        diff: { pricesChanged: count, skipped: skipped.length, phones: writes.length, turncashRevision: sync.turncash?.revision, mode: appliedBy.adminId ? 'manual' : 'auto' },
+      });
+
+      return { sync, count };
+    } catch (err) {
+      // Nothing was written yet: the scan can be used again
+      if (sync.status === 'APPLYING' && !sync.applied) await PriceSyncModel.updateOne({ _id: sync._id }, { $set: { status: 'SCANNED' } });
+      throw err;
+    }
+  }
+
   /**
    * Sets the chosen prices to Turncash's. Each price changes only if it's still what the scan saw.
    * Other variants of the same phone keep their exact price.
@@ -142,118 +272,8 @@ export class PriceSyncController {
         return next(new AppError('Choose at least one price to update.', 400));
       }
 
-      const fresh = new Date(Date.now() - SCAN_VALID_MINUTES * 60_000);
-      const sync = await PriceSyncModel.findOneAndUpdate(
-        { _id: id, status: 'SCANNED', scannedAt: { $gte: fresh } },
-        { $set: { status: 'APPLYING' } },
-        { new: true }
-      );
-      if (!sync) {
-        const existing = await PriceSyncModel.findById(id).select('status scannedAt').lean();
-        if (!existing) return next(new AppError('Scan not found.', 404));
-        if (existing.status !== 'SCANNED') return next(new AppError('This scan was already used to update prices.', 409));
-        return next(new AppError(`This scan is more than ${SCAN_VALID_MINUTES} minutes old and Turncash may have changed since. Scan again.`, 409));
-      }
-
-      try {
-        const wanted = new Set((variantIds as string[]).map(String));
-        const chosen = sync.changes.filter((c) => wanted.has(String(c.variantId)));
-        if (chosen.length === 0) throw new AppError('None of the chosen prices are in this scan.', 400);
-
-        const modelIds = [...new Set(chosen.map((c) => String(c.modelId)))];
-        const [models, variants] = await Promise.all([
-          SmartphoneModel.find({ _id: { $in: modelIds } }).select('name basePrice').lean(),
-          StorageVariantModel.find({ modelId: { $in: modelIds } }).select('modelId capacity priceModifier isPublished').lean(),
-        ]);
-        const modelById = new Map(models.map((m) => [String(m._id), m]));
-
-        const skipped: Array<{ variantId: any; modelName: string; variant: string; reason: string }> = [];
-        const writes: PriceSyncModelWrite[] = [];
-        let count = 0;
-
-        for (const modelId of modelIds) {
-          const model = modelById.get(modelId);
-          const mine = chosen.filter((c) => String(c.modelId) === modelId);
-          if (!model) {
-            for (const c of mine) skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Phone no longer in the catalogue' });
-            continue;
-          }
-          const all = variants.filter((v) => String(v.modelId) === modelId);
-          const price = new Map(all.map((v) => [String(v._id), priceOf(model.basePrice, v.priceModifier)]));
-          const target = new Map<string, number>();
-          for (const c of mine) {
-            const v = all.find((x) => String(x._id) === String(c.variantId));
-            if (!v || v.isPublished === false) {
-              skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Variant no longer listed' });
-            } else if (price.get(String(v._id)) !== c.ourPrice) {
-              skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Price was changed after the scan' });
-            } else if (!Number.isInteger(c.turncashPrice) || c.turncashPrice <= 0) {
-              skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Turncash price is not valid' });
-            } else {
-              target.set(String(v._id), c.turncashPrice);
-            }
-          }
-          if (target.size === 0) continue;
-
-          // Base price = the lowest variant price; every other variant keeps its exact price
-          const after = new Map(all.map((v) => [String(v._id), target.get(String(v._id)) ?? price.get(String(v._id))!]));
-          const basePriceAfter = Math.min(...after.values());
-          const write: PriceSyncModelWrite = {
-            modelId: model._id as any,
-            modelName: model.name,
-            basePriceBefore: Number(model.basePrice) || 0,
-            basePriceAfter,
-            variants: [],
-          };
-          for (const v of all) {
-            const modifierBefore = Number(v.priceModifier) || 0;
-            const modifierAfter = after.get(String(v._id))! - basePriceAfter;
-            if (modifierBefore !== modifierAfter || target.has(String(v._id))) {
-              write.variants.push({
-                variantId: v._id as any,
-                capacity: v.capacity,
-                modifierBefore,
-                modifierAfter,
-                priceBefore: price.get(String(v._id))!,
-                priceAfter: after.get(String(v._id))!,
-              });
-            }
-          }
-          writes.push(write);
-          count += target.size;
-        }
-
-        // Record what will change first, so it can always be undone
-        sync.applied = { at: new Date(), by: actor(req), count, skipped, models: writes } as any;
-        await sync.save();
-
-        if (writes.length > 0) {
-          await SmartphoneModel.bulkWrite(writes.map((w) => ({ updateOne: { filter: { _id: w.modelId }, update: { $set: { basePrice: w.basePriceAfter } } } })));
-          const variantOps = writes.flatMap((w) =>
-            w.variants.filter((v) => v.modifierBefore !== v.modifierAfter).map((v) => ({ updateOne: { filter: { _id: v.variantId }, update: { $set: { priceModifier: v.modifierAfter } } } }))
-          );
-          if (variantOps.length > 0) await StorageVariantModel.bulkWrite(variantOps);
-        }
-        sync.status = 'APPLIED';
-        await sync.save();
-
-        await logAuditEvent({
-          req,
-          actorType: 'ADMIN',
-          actorId: req.admin?.id,
-          actorEmail: req.admin?.email,
-          action: 'TURNCASH_PRICE_UPDATE',
-          resourceType: 'PriceSync',
-          resourceId: String(sync._id),
-          diff: { pricesChanged: count, skipped: skipped.length, phones: writes.length, turncashRevision: sync.turncash?.revision },
-        });
-
-        res.status(200).json({ success: true, message: `${count} price${count === 1 ? '' : 's'} updated.`, data: sync });
-      } catch (err) {
-        // Nothing was written yet: the scan can be used again
-        if (sync.status === 'APPLYING' && !sync.applied) await PriceSyncModel.updateOne({ _id: sync._id }, { $set: { status: 'SCANNED' } });
-        throw err;
-      }
+      const { sync, count } = await PriceSyncController.applyChanges(id, variantIds as string[], actor(req), req);
+      res.status(200).json({ success: true, message: `${count} price${count === 1 ? '' : 's'} updated.`, data: sync });
     } catch (err) {
       next(err);
     }
@@ -328,6 +348,44 @@ export class PriceSyncController {
       });
 
       res.status(200).json({ success: true, message: `${restored} price${restored === 1 ? '' : 's'} put back.`, data: sync });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** GET /pricing/turncash/auto-sync: returns scheduled 11 AM & 6 PM IST auto-sync toggle state & last run info. */
+  public static async getAutoSync(_req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await TurncashAutoSyncService.getSettings();
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** PUT /pricing/turncash/auto-sync: toggles automatic 11 AM & 6 PM IST Turncash sync ON or OFF. */
+  public static async setAutoSync(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const enabled = req.body?.enabled;
+      if (typeof enabled !== 'boolean') {
+        return next(new AppError('enabled (boolean) is required.', 400));
+      }
+      const data = await TurncashAutoSyncService.setEnabled(enabled, req.admin?.id);
+      await logAuditEvent({
+        req,
+        actorType: 'ADMIN',
+        actorId: req.admin?.id,
+        actorEmail: req.admin?.email,
+        action: 'TURNCASH_AUTO_SYNC_TOGGLE',
+        resourceType: 'AppSetting',
+        resourceId: 'turncash_auto_sync',
+        diff: { enabled: data.enabled },
+      });
+      res.status(200).json({
+        success: true,
+        message: `Turncash Auto-Sync turned ${data.enabled ? 'ON' : 'OFF'}.`,
+        data,
+      });
     } catch (err) {
       next(err);
     }

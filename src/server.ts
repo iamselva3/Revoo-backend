@@ -12,6 +12,7 @@ import { BuybackRequestModel } from './infrastructure/database/models/BuybackReq
 import { InvoiceModel } from './infrastructure/database/models/Invoice.js';
 import { EmployeeModel } from './infrastructure/database/models/Employee.js';
 import { DoorstepCheckModel } from './infrastructure/database/models/DoorstepCheck.js';
+import { TurncashAutoSyncService } from './infrastructure/pricing/turncash/TurncashAutoSyncService.js';
 
 async function bootstrap() {
   try {
@@ -88,10 +89,13 @@ async function bootstrap() {
       console.log(`[REVOO Server] Health check: http://localhost:${config.port}/api/v1/health`);
       // Large catalogue seed runs after the server is accepting traffic (once per data version)
       void runPhoneCatalogSeedIfNeeded();
+      // Twice-daily automatic Turncash scan & price update (11:00 AM & 6:00 PM IST)
+      TurncashAutoSyncService.startScheduler();
     });
 
     const shutdown = async (signal: string) => {
       console.log(`\n[REVOO Server] Received ${signal}. Gracefully shutting down...`);
+      TurncashAutoSyncService.stopScheduler();
       server.close(() => {
         console.log('[REVOO Server] HTTP server closed.');
         process.exit(0);

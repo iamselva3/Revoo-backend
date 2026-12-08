@@ -10,6 +10,8 @@ import { PriceSyncModel } from '../../infrastructure/database/models/PriceSync.j
 import { AuditLogModel } from '../../infrastructure/database/models/AuditLog.js';
 import { TurncashReadError, TurncashSnapshot } from '../../infrastructure/pricing/turncash/turncashSource.js';
 import { turncashReader } from '../controllers/PriceSyncController.js';
+import { TurncashAutoSyncService, getIstScheduledSlot, turncashProbe } from '../../infrastructure/pricing/turncash/TurncashAutoSyncService.js';
+import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { TokenService } from '../../infrastructure/security/tokenService.js';
 import { AdminRole } from '../../shared/types.js';
 
@@ -195,5 +197,73 @@ describe('Turncash price check (admin)', () => {
 
     const empty = await asAdmin(request(app).post('/api/v1/pricing/turncash/scan'));
     expect((await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${empty.body.data._id}/apply`)).send({ variantIds: [] })).status).toBe(400);
+  });
+
+  test('auto-sync toggle: ON checks every minute via revision probe, OFF runs strictly at 11 AM & 6 PM IST', async () => {
+    // Only Admin / Super Admin can read or toggle auto-sync
+    expect((await request(app).get('/api/v1/pricing/turncash/auto-sync')).status).toBe(401);
+    expect((await request(app).put('/api/v1/pricing/turncash/auto-sync').set('Authorization', `Bearer ${opsToken}`).send({ enabled: false })).status).toBe(403);
+
+    const initial = await asAdmin(request(app).get('/api/v1/pricing/turncash/auto-sync'));
+    expect(initial.status).toBe(200);
+    expect(initial.body.data.enabled).toBe(true);
+    expect(initial.body.data.mode).toBe('LIVE_1M');
+    expect(initial.body.data.schedule).toEqual(['11:00 AM IST', '6:00 PM IST']);
+
+    const ist11am = new Date('2026-12-08T05:30:00.000Z'); // 11:00 AM IST
+    const ist6pm = new Date('2026-12-08T12:30:00.000Z');  // 6:00 PM IST
+    const istOther = new Date('2026-12-08T09:00:00.000Z'); // 2:30 PM IST
+
+    expect(getIstScheduledSlot(ist11am)?.slotKey).toBe('2026-12-08-11:00');
+    expect(getIstScheduledSlot(ist6pm)?.slotKey).toBe('2026-12-08-18:00');
+    expect(getIstScheduledSlot(istOther)).toBeNull();
+
+    // Auto-Sync ON (1-minute live mode): detects new revision even outside 11 AM / 6 PM IST and updates prices
+    const probeSpy = jest.spyOn(turncashProbe, 'check').mockResolvedValue({ revision: 289, hash: 'h1', probeKey: '289:h1' });
+    const adminSpy = jest.spyOn(NotificationService, 'emailAdmins').mockResolvedValue(true);
+
+    const liveRun1 = await TurncashAutoSyncService.checkAndRunDueSync(istOther);
+    expect(liveRun1).toEqual({ ran: true, status: 'UPDATED', updatedCount: 3 });
+    expect(await priceOf(v6)).toBe(22500);
+    expect(await priceOf(v8)).toBe(23500);
+    expect(await priceOf(renoV)).toBe(32150);
+    expect(adminSpy).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining('Live Sync') }));
+    expect(await AuditLogModel.findOne({ action: 'TURNCASH_PRICE_UPDATE', actorType: 'SYSTEM' }).lean()).toBeTruthy();
+
+    // Next minute with identical revision/hash skips full scan completely
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T09:01:00.000Z'))).toEqual({
+      ran: false,
+      status: 'NO_CHANGES',
+      reason: 'probe_unchanged',
+    });
+
+    // Turn Auto-Sync OFF -> skips every-minute live checks outside 11 AM / 6 PM IST
+    const offRes = await asAdmin(request(app).put('/api/v1/pricing/turncash/auto-sync').send({ enabled: false }));
+    expect(offRes.status).toBe(200);
+    expect(offRes.body.data.enabled).toBe(false);
+    expect(offRes.body.data.mode).toBe('SCHEDULED_11_18_IST');
+    probeSpy.mockResolvedValue({ revision: 290, hash: 'h2', probeKey: '290:h2' });
+
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T09:02:00.000Z'))).toEqual({
+      ran: false,
+      reason: 'outside_scheduled_window',
+    });
+
+    // In OFF mode, 11:00 AM IST scheduled window STILL checks Turncash & updates changed prices automatically
+    jest.spyOn(turncashReader, 'read').mockResolvedValue(snapshot(22900, 23900));
+    const run11 = await TurncashAutoSyncService.checkAndRunDueSync(ist11am);
+    expect(run11).toEqual({ ran: true, status: 'UPDATED', updatedCount: 2 });
+    expect(await priceOf(v6)).toBe(22900);
+    expect(await priceOf(v8)).toBe(23900);
+
+    // Same 11:00 AM slot never double-runs
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T05:35:00.000Z'))).toEqual({
+      ran: false,
+      reason: 'already_ran_in_slot',
+    });
+
+    // At 6:00 PM IST in OFF mode, scheduled check runs again
+    const run18 = await TurncashAutoSyncService.checkAndRunDueSync(ist6pm);
+    expect(run18).toEqual({ ran: true, status: 'NO_CHANGES', updatedCount: 0 });
   });
 });

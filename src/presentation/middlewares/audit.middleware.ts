@@ -2,7 +2,7 @@ import { Request } from 'express';
 import { AuditLogModel } from '../../infrastructure/database/models/AuditLog.js';
 
 export interface AuditParams {
-  req: Request;
+  req?: Request;
   actorType: 'ADMIN' | 'CUSTOMER' | 'SYSTEM';
   actorId?: string;
   actorEmail?: string;
@@ -14,8 +14,8 @@ export interface AuditParams {
 
 export async function logAuditEvent(params: AuditParams): Promise<void> {
   try {
-    const ipAddress = (params.req.headers['x-forwarded-for'] as string) || params.req.socket.remoteAddress || '';
-    const userAgent = params.req.headers['user-agent'] || '';
+    const ipAddress = (params.req?.headers?.['x-forwarded-for'] as string) || params.req?.socket?.remoteAddress || '';
+    const userAgent = params.req?.headers?.['user-agent'] || '';
 
     await AuditLogModel.create({
       actorType: params.actorType,
