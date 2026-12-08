@@ -7,6 +7,7 @@ import { AdminSessionService } from '../../infrastructure/security/AdminSessionS
 import { UserModel } from '../../infrastructure/database/models/User.js';
 import { AdminUserModel } from '../../infrastructure/database/models/AdminUser.js';
 import { OtpRecordModel } from '../../infrastructure/database/models/OtpRecord.js';
+import { EmailOtpLimitModel } from '../../infrastructure/database/models/EmailOtpLimit.js';
 import { BuybackRequestModel } from '../../infrastructure/database/models/BuybackRequest.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { AppError, RequestStatus, UserStatus } from '../../shared/types.js';
@@ -16,6 +17,8 @@ import { config } from '../../config/index.js';
 import { normalizeIndianMobile, phoneLookupCandidates } from '../../shared/contact.js';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_OTP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_EMAIL_OTP_PER_24H = 3;
 
 async function generateUniqueReferralCode(nameHint?: string): Promise<string> {
   const baseName =
@@ -47,10 +50,39 @@ export class AuthController {
       }
 
       let normalizedDest = '';
+      let emailLimitDoc: any = null;
+      const now = new Date();
       if (channel === 'EMAIL') {
         normalizedDest = rawDest.toLowerCase().trim();
         if (!EMAIL_PATTERN.test(normalizedDest)) {
           return next(new AppError('Please enter a valid email address.', 400));
+        }
+
+        // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
+        emailLimitDoc = await EmailOtpLimitModel.findOne({ email: normalizedDest });
+        if (emailLimitDoc?.lockedUntil && emailLimitDoc.lockedUntil > now) {
+          return next(
+            new AppError(
+              'Too many sign-in code requests for this email. It is locked for 24 hours. Please continue with Google or try again tomorrow.',
+              429
+            )
+          );
+        }
+        if (
+          emailLimitDoc &&
+          now.getTime() - emailLimitDoc.windowStartedAt.getTime() < EMAIL_OTP_WINDOW_MS &&
+          emailLimitDoc.requestCount >= MAX_EMAIL_OTP_PER_24H
+        ) {
+          const lockUntil = new Date(now.getTime() + EMAIL_OTP_WINDOW_MS);
+          emailLimitDoc.lockedUntil = lockUntil;
+          emailLimitDoc.expiresAt = lockUntil;
+          await emailLimitDoc.save();
+          return next(
+            new AppError(
+              'You have requested more than 3 sign-in codes for this email. For security, this email is locked for 24 hours. Please continue with Google.',
+              429
+            )
+          );
         }
       } else {
         const mobile = normalizeIndianMobile(rawDest);
@@ -99,6 +131,26 @@ export class AuthController {
         return next(new AppError(dispatchResult.message, 503));
       }
 
+      if (channel === 'EMAIL') {
+        const withinWindow =
+          emailLimitDoc && now.getTime() - emailLimitDoc.windowStartedAt.getTime() < EMAIL_OTP_WINDOW_MS;
+        const windowStartedAt = withinWindow ? emailLimitDoc.windowStartedAt : now;
+        const nextCount = withinWindow ? emailLimitDoc.requestCount + 1 : 1;
+        const expiresAt24h = new Date(windowStartedAt.getTime() + EMAIL_OTP_WINDOW_MS);
+        await EmailOtpLimitModel.findOneAndUpdate(
+          { email: normalizedDest },
+          {
+            $set: {
+              requestCount: nextCount,
+              windowStartedAt,
+              lockedUntil: null,
+              expiresAt: expiresAt24h,
+            },
+          },
+          { upsert: true }
+        );
+      }
+
       // The account itself is created only after the code is verified (see verifyCustomerOtp).
       res.status(200).json({
         success: true,
@@ -135,10 +187,39 @@ export class AuthController {
       }
 
       let normalizedDest = '';
+      let emailLimitDoc: any = null;
+      const now = new Date();
       if (channel === 'EMAIL') {
         normalizedDest = rawDest.toLowerCase().trim();
         if (!EMAIL_PATTERN.test(normalizedDest)) {
           return next(new AppError('Please enter a valid email address.', 400));
+        }
+
+        // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
+        emailLimitDoc = await EmailOtpLimitModel.findOne({ email: normalizedDest });
+        if (emailLimitDoc?.lockedUntil && emailLimitDoc.lockedUntil > now) {
+          return next(
+            new AppError(
+              'Too many sign-in code requests for this email. It is locked for 24 hours. Please continue with Google or try again tomorrow.',
+              429
+            )
+          );
+        }
+        if (
+          emailLimitDoc &&
+          now.getTime() - emailLimitDoc.windowStartedAt.getTime() < EMAIL_OTP_WINDOW_MS &&
+          emailLimitDoc.requestCount >= MAX_EMAIL_OTP_PER_24H
+        ) {
+          const lockUntil = new Date(now.getTime() + EMAIL_OTP_WINDOW_MS);
+          emailLimitDoc.lockedUntil = lockUntil;
+          emailLimitDoc.expiresAt = lockUntil;
+          await emailLimitDoc.save();
+          return next(
+            new AppError(
+              'You have requested more than 3 sign-in codes for this email. For security, this email is locked for 24 hours. Please continue with Google.',
+              429
+            )
+          );
         }
       } else {
         const mobile = normalizeIndianMobile(rawDest);

@@ -33,7 +33,7 @@ export const config = {
     },
   },
   email: {
-    // Resend transactional email API (genietn.in verified sender domain)
+    // Resend transactional email API (used ONLY for customer OTP, bookings, invoices & partner assignment/credentials)
     resendApiKey: (process.env.RESEND_API_KEY || process.env.Resend_API || process.env.RESEND_API || '').trim(),
     from: (process.env.EMAIL_FROM || 'noreply@genietn.in').trim(),
     fromName: (process.env.EMAIL_FROM_NAME || 'Genie').trim(),
@@ -42,6 +42,18 @@ export const config = {
       (process.env.ADMIN_NOTIFY_EMAILS || '').split(',').map((e) => e.trim()).find(Boolean) ||
       'genietnsupportteam@gmail.com'
     ).trim(),
+    // Admin alert delivery (pickups, partner checks, Turncash auto-sync): prefers Apps Script HTTPS relay
+    // or Nodemailer Gmail SMTP so internal alerts never consume Resend's monthly quota.
+    adminWebhookUrl: (process.env.EMAIL_WEBHOOK_URL || '').trim(),
+    adminWebhookSecret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim(),
+    smtpService: (process.env.SMTP_SERVICE || '').trim(),
+    smtpHost: (process.env.SMTP_HOST || '').trim(),
+    smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
+    smtpSecure: process.env.SMTP_SECURE
+      ? process.env.SMTP_SECURE === 'true'
+      : parseInt(process.env.SMTP_PORT || '587', 10) === 465,
+    smtpUser: (process.env.SMTP_USER || '').trim(),
+    smtpPass: (process.env.SMTP_PASS || '').trim(),
   },
   adminAlerts: {
     // Who gets an email for every new pickup request, Buy order and enquiry (comma-separated)

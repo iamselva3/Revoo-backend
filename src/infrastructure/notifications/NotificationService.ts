@@ -1,3 +1,4 @@
+import nodemailer, { Transporter } from 'nodemailer';
 import { Resend } from 'resend';
 import { config } from '../../config/index.js';
 import { NotificationModel } from '../database/models/Notification.js';
@@ -238,12 +239,36 @@ export const adminAlertText = (alert: AdminAlert): string =>
 export class NotificationService {
   private static resendClient: Resend | null = null;
   private static resendClientKey = '';
+  private static transporter: Transporter | null = null;
+  private static transporterKey = '';
 
-  /** Email is usable when a valid Resend API key is configured. */
+  /** Resend API is configured (used for customer OTP, confirmations, invoices & partner credentials/assignments). */
   public static isEmailConfigured(): boolean {
     const key = config.email.resendApiKey.trim();
     if (!key) return false;
     return !PLACEHOLDER_VALUES.has(key.toLowerCase());
+  }
+
+  public static hasAdminWebhookConfigured(): boolean {
+    return /^https?:\/\/\S+$/i.test(config.email.adminWebhookUrl);
+  }
+
+  public static isAdminSmtpConfigured(): boolean {
+    const { smtpService, smtpHost, smtpUser, smtpPass } = config.email;
+    const hasServer = Boolean(smtpService || smtpHost);
+    return (
+      hasServer &&
+      !PLACEHOLDER_VALUES.has(smtpUser.trim().toLowerCase()) &&
+      !PLACEHOLDER_VALUES.has(smtpPass.trim().toLowerCase())
+    );
+  }
+
+  private static isAdminEmailConfigured(): boolean {
+    return (
+      NotificationService.hasAdminWebhookConfigured() ||
+      NotificationService.isAdminSmtpConfigured() ||
+      NotificationService.isEmailConfigured()
+    );
   }
 
   private static getResendClient(): Resend {
@@ -253,6 +278,27 @@ export class NotificationService {
       this.resendClientKey = key;
     }
     return this.resendClient;
+  }
+
+  private static getMailTransporter(): Transporter {
+    const { smtpService, smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass } = config.email;
+    const key = `${smtpService}|${smtpHost}|${smtpPort}|${smtpSecure}|${smtpUser}`;
+    if (!this.transporter || this.transporterKey !== key) {
+      const timeouts = { connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 };
+      this.transporter = nodemailer.createTransport(
+        smtpService
+          ? { service: smtpService, auth: { user: smtpUser, pass: smtpPass }, ...timeouts }
+          : {
+              host: smtpHost,
+              port: smtpPort,
+              secure: smtpSecure,
+              auth: { user: smtpUser, pass: smtpPass },
+              ...timeouts,
+            }
+      );
+      this.transporterKey = key;
+    }
+    return this.transporter;
   }
 
   private static async dispatchEmail(payload: {
@@ -293,6 +339,85 @@ export class NotificationService {
       throw new Error('Resend API returned no email ID.');
     }
     return data.id;
+  }
+
+  /**
+   * Sends internal admin alerts through Google Apps Script relay (EMAIL_WEBHOOK_URL) or Nodemailer
+   * SMTP (Gmail App Password), falling back to Resend only if neither admin channel is configured.
+   */
+  private static async dispatchAdminEmail(payload: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    replyTo?: string;
+    attachments?: EmailAttachment[];
+  }): Promise<void> {
+    if (NotificationService.hasAdminWebhookConfigured()) {
+      const response = await fetch(config.email.adminWebhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: config.email.adminWebhookSecret || undefined,
+          to: payload.to,
+          replyTo: payload.replyTo || undefined,
+          fromName: config.email.fromName,
+          subject: payload.subject,
+          text: payload.text,
+          html: payload.html,
+          ...(payload.attachments?.length
+            ? {
+                attachments: payload.attachments.map((att) => ({
+                  filename: att.filename,
+                  mimeType: att.contentType || 'application/pdf',
+                  contentBase64: att.content.toString('base64'),
+                })),
+              }
+            : {}),
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const raw = await response.text();
+      if (!response.ok) {
+        throw new Error(`Admin email webhook HTTP ${response.status}: ${raw.slice(0, 200)}`);
+      }
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.ok === false) {
+            throw new Error(parsed.error || 'Admin email webhook rejected request');
+          }
+        } catch (err: any) {
+          if (err instanceof SyntaxError) return;
+          throw err;
+        }
+      }
+      return;
+    }
+
+    if (NotificationService.isAdminSmtpConfigured()) {
+      const sender = config.email.smtpUser || config.email.supportEmail || config.email.from;
+      await NotificationService.getMailTransporter().sendMail({
+        from: `"${config.email.fromName}" <${sender}>`,
+        to: payload.to,
+        replyTo: payload.replyTo || undefined,
+        subject: payload.subject,
+        text: payload.text,
+        html: payload.html,
+        ...(payload.attachments?.length
+          ? {
+              attachments: payload.attachments.map((att) => ({
+                filename: att.filename,
+                content: att.content,
+                contentType: att.contentType || 'application/pdf',
+              })),
+            }
+          : {}),
+      });
+      return;
+    }
+
+    await NotificationService.dispatchEmail(payload);
   }
 
   private static fromAddress(): string {
@@ -403,21 +528,29 @@ export class NotificationService {
     return { success: true, delivered: false, message: 'Email OTP sent (Development sandbox)' };
   }
 
-  private static async sendTemplatedEmail(to: string, mail: AdminAlert, label: string): Promise<boolean> {
+  private static async sendTemplatedEmail(to: string, mail: AdminAlert, label: string, useAdminChannel = false): Promise<boolean> {
     if (process.env.NODE_ENV === 'test') return false;
-    if (!NotificationService.isEmailConfigured()) {
-      console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: RESEND_API_KEY is not configured.`);
+    const configured = useAdminChannel
+      ? NotificationService.isAdminEmailConfigured()
+      : NotificationService.isEmailConfigured();
+    if (!configured) {
+      console.warn(`[NotificationService] ${label} email "${mail.subject}" not sent: email transport is not configured.`);
       return false;
     }
     try {
-      await NotificationService.dispatchEmail({
+      const payload = {
         to,
         replyTo: mail.replyTo || undefined,
         subject: mail.subject,
         text: adminAlertText(mail),
         html: adminAlertHtml(mail),
         attachments: mail.attachments,
-      });
+      };
+      if (useAdminChannel) {
+        await NotificationService.dispatchAdminEmail(payload);
+      } else {
+        await NotificationService.dispatchEmail(payload);
+      }
       return true;
     } catch (err: any) {
       console.error(`[NotificationService] ${label} email failed:`, err?.message || err);
@@ -427,13 +560,13 @@ export class NotificationService {
 
   /**
    * Emails the Genie team (ADMIN_NOTIFY_EMAILS, default genietnsupportteam@gmail.com) about a new
-   * customer submission or partner finalization. Never throws and never slows the caller down.
-   * Skipped in tests, so the test suite never mails the real inbox.
+   * customer submission, partner update, or Turncash auto-sync. Routes through Apps Script / Gmail SMTP
+   * when configured so internal admin alerts do not consume Resend's monthly quota.
    */
   public static async emailAdmins(alert: AdminAlert): Promise<boolean> {
     const to = config.adminAlerts.emails;
     if (!to.length) return false;
-    return NotificationService.sendTemplatedEmail(to.join(', '), alert, 'Admin');
+    return NotificationService.sendTemplatedEmail(to.join(', '), alert, 'Admin', true);
   }
 
   private static sanitizeNonAdminMail(mail: AdminAlert): AdminAlert {

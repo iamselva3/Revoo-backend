@@ -12,6 +12,8 @@ import { CounterModel } from '../../infrastructure/database/models/Counter.js';
 import { TokenService } from '../../infrastructure/security/tokenService.js';
 import { GoogleAuthService } from '../../infrastructure/security/GoogleAuthService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
+import { OtpRecordModel } from '../../infrastructure/database/models/OtpRecord.js';
+import { EmailOtpLimitModel } from '../../infrastructure/database/models/EmailOtpLimit.js';
 import { AdminRole } from '../../shared/types.js';
 import { StorageService } from '../../infrastructure/storage/StorageService.js';
 
@@ -179,6 +181,44 @@ describe('REVOO Backend Integration Tests', () => {
         .send({ destination: 'not-an-email', channel: 'EMAIL' });
 
       expect(res.status).toBe(400);
+    });
+
+    test('Email OTP locks an email for 24 hours after more than 3 sign-in code requests', async () => {
+      const email = 'lockout.tester@gmail.com';
+      const sendSpy = jest
+        .spyOn(NotificationService, 'sendOtp')
+        .mockResolvedValue({ success: true, delivered: true, message: `We've sent a 6-digit code to ${email}.` });
+
+      for (let i = 1; i <= 3; i++) {
+        // Clear 60s resend cooldown record so we test the 24h cap across >3 requests
+        await OtpRecordModel.deleteMany({ destination: email, channel: 'EMAIL' });
+        const okRes = await request(app)
+          .post('/api/v1/auth/customer/request-otp')
+          .send({ destination: email, channel: 'EMAIL' });
+        expect(okRes.status).toBe(200);
+      }
+      expect(sendSpy).toHaveBeenCalledTimes(3);
+
+      // 4th click (> 3 times) locks the email for 24 hours and does not call sendOtp
+      await OtpRecordModel.deleteMany({ destination: email, channel: 'EMAIL' });
+      const lockedRes = await request(app)
+        .post('/api/v1/auth/customer/request-otp')
+        .send({ destination: email, channel: 'EMAIL' });
+      expect(lockedRes.status).toBe(429);
+      expect(lockedRes.body.message).toContain('24 hours');
+      expect(sendSpy).toHaveBeenCalledTimes(3);
+
+      const limitDoc = await EmailOtpLimitModel.findOne({ email }).lean();
+      expect(limitDoc?.lockedUntil).toBeTruthy();
+      expect(new Date(limitDoc!.lockedUntil!).getTime()).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
+
+      // Subsequent attempt while locked is immediately rejected without sending email
+      const retryWhileLocked = await request(app)
+        .post('/api/v1/auth/customer/request-otp')
+        .send({ destination: email, channel: 'EMAIL' });
+      expect(retryWhileLocked.status).toBe(429);
+      expect(sendSpy).toHaveBeenCalledTimes(3);
+      sendSpy.mockRestore();
     });
   });
 

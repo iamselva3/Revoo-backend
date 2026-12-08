@@ -109,6 +109,8 @@ describe('admin alert emails', () => {
     beforeEach(() => {
       resendSend = jest.fn().mockResolvedValue({ data: { id: 're_test_123' }, error: null });
       jest.spyOn(NotificationService, 'isEmailConfigured').mockReturnValue(true);
+      jest.spyOn(NotificationService, 'hasAdminWebhookConfigured').mockReturnValue(false);
+      jest.spyOn(NotificationService, 'isAdminSmtpConfigured').mockReturnValue(false);
       jest.spyOn(NotificationService as any, 'getResendClient').mockReturnValue({ emails: { send: resendSend } });
     });
     afterEach(() => {
@@ -146,6 +148,42 @@ describe('admin alert emails', () => {
       expect(mail.subject).toContain('GENIE-2026-1042');
       expect(mail.html).toContain('Open request in admin');
       expect(mail.text).toContain('Phone: +91 98450 12345');
+    });
+
+    it('routes emailAdmins via Apps Script webhook or Nodemailer SMTP without consuming Resend quota, while customer/OTP still use Resend', async () => {
+      process.env.NODE_ENV = 'production';
+      const webhookSpy = jest.spyOn(NotificationService, 'hasAdminWebhookConfigured').mockReturnValue(true);
+      const origUrl = config.email.adminWebhookUrl;
+      config.email.adminWebhookUrl = 'https://script.google.com/macros/s/test-deploy/exec';
+      const origFetch = global.fetch;
+      const fetchMock = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ ok: true }) });
+      global.fetch = fetchMock as any;
+
+      try {
+        expect(await NotificationService.emailAdmins(newPickupRequestAlert(booking))).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(resendSend).not.toHaveBeenCalled();
+      } finally {
+        webhookSpy.mockReturnValue(false);
+        config.email.adminWebhookUrl = origUrl;
+        global.fetch = origFetch;
+      }
+
+      // Nodemailer SMTP route for emailAdmins when webhook is off
+      const smtpSpy = jest.spyOn(NotificationService, 'isAdminSmtpConfigured').mockReturnValue(true);
+      const sendMail = jest.fn().mockResolvedValue({});
+      jest.spyOn(NotificationService as any, 'getMailTransporter').mockReturnValue({ sendMail });
+      try {
+        expect(await NotificationService.emailAdmins(newPickupRequestAlert(booking))).toBe(true);
+        expect(sendMail).toHaveBeenCalledTimes(1);
+        expect(resendSend).not.toHaveBeenCalled();
+      } finally {
+        smtpSpy.mockReturnValue(false);
+      }
+
+      // Customer emails always stay on Resend
+      expect(await NotificationService.emailCustomer('selva@example.com', customerPickupConfirmationEmail(booking))).toBe(true);
+      expect(resendSend).toHaveBeenCalledTimes(1);
     });
 
     it('emailCustomer sends confirmation/invoice to customer email and skips invalid addresses', async () => {

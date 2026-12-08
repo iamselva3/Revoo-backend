@@ -12,6 +12,7 @@ const AdminSessionService_js_1 = require("../../infrastructure/security/AdminSes
 const User_js_1 = require("../../infrastructure/database/models/User.js");
 const AdminUser_js_1 = require("../../infrastructure/database/models/AdminUser.js");
 const OtpRecord_js_1 = require("../../infrastructure/database/models/OtpRecord.js");
+const EmailOtpLimit_js_1 = require("../../infrastructure/database/models/EmailOtpLimit.js");
 const BuybackRequest_js_1 = require("../../infrastructure/database/models/BuybackRequest.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
 const types_js_1 = require("../../shared/types.js");
@@ -19,6 +20,8 @@ const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const index_js_1 = require("../../config/index.js");
 const contact_js_1 = require("../../shared/contact.js");
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_OTP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_EMAIL_OTP_PER_24H = 3;
 async function generateUniqueReferralCode(nameHint) {
     const baseName = String(nameHint || 'REVOO')
         .replace(/[^a-zA-Z]/g, '')
@@ -45,10 +48,26 @@ class AuthController {
                 return next(new types_js_1.AppError('Phone number or email destination is required.', 400));
             }
             let normalizedDest = '';
+            let emailLimitDoc = null;
+            const now = new Date();
             if (channel === 'EMAIL') {
                 normalizedDest = rawDest.toLowerCase().trim();
                 if (!EMAIL_PATTERN.test(normalizedDest)) {
                     return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+                // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
+                emailLimitDoc = await EmailOtpLimit_js_1.EmailOtpLimitModel.findOne({ email: normalizedDest });
+                if (emailLimitDoc?.lockedUntil && emailLimitDoc.lockedUntil > now) {
+                    return next(new types_js_1.AppError('Too many sign-in code requests for this email. It is locked for 24 hours. Please continue with Google or try again tomorrow.', 429));
+                }
+                if (emailLimitDoc &&
+                    now.getTime() - emailLimitDoc.windowStartedAt.getTime() < EMAIL_OTP_WINDOW_MS &&
+                    emailLimitDoc.requestCount >= MAX_EMAIL_OTP_PER_24H) {
+                    const lockUntil = new Date(now.getTime() + EMAIL_OTP_WINDOW_MS);
+                    emailLimitDoc.lockedUntil = lockUntil;
+                    emailLimitDoc.expiresAt = lockUntil;
+                    await emailLimitDoc.save();
+                    return next(new types_js_1.AppError('You have requested more than 3 sign-in codes for this email. For security, this email is locked for 24 hours. Please continue with Google.', 429));
                 }
             }
             else {
@@ -91,6 +110,20 @@ class AuthController {
                 await OtpRecord_js_1.OtpRecordModel.deleteOne({ _id: otpRecord._id });
                 return next(new types_js_1.AppError(dispatchResult.message, 503));
             }
+            if (channel === 'EMAIL') {
+                const withinWindow = emailLimitDoc && now.getTime() - emailLimitDoc.windowStartedAt.getTime() < EMAIL_OTP_WINDOW_MS;
+                const windowStartedAt = withinWindow ? emailLimitDoc.windowStartedAt : now;
+                const nextCount = withinWindow ? emailLimitDoc.requestCount + 1 : 1;
+                const expiresAt24h = new Date(windowStartedAt.getTime() + EMAIL_OTP_WINDOW_MS);
+                await EmailOtpLimit_js_1.EmailOtpLimitModel.findOneAndUpdate({ email: normalizedDest }, {
+                    $set: {
+                        requestCount: nextCount,
+                        windowStartedAt,
+                        lockedUntil: null,
+                        expiresAt: expiresAt24h,
+                    },
+                }, { upsert: true });
+            }
             // The account itself is created only after the code is verified (see verifyCustomerOtp).
             res.status(200).json({
                 success: true,
@@ -126,10 +159,26 @@ class AuthController {
                 return next(new types_js_1.AppError('Full name must be a string.', 400));
             }
             let normalizedDest = '';
+            let emailLimitDoc = null;
+            const now = new Date();
             if (channel === 'EMAIL') {
                 normalizedDest = rawDest.toLowerCase().trim();
                 if (!EMAIL_PATTERN.test(normalizedDest)) {
                     return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+                // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
+                emailLimitDoc = await EmailOtpLimit_js_1.EmailOtpLimitModel.findOne({ email: normalizedDest });
+                if (emailLimitDoc?.lockedUntil && emailLimitDoc.lockedUntil > now) {
+                    return next(new types_js_1.AppError('Too many sign-in code requests for this email. It is locked for 24 hours. Please continue with Google or try again tomorrow.', 429));
+                }
+                if (emailLimitDoc &&
+                    now.getTime() - emailLimitDoc.windowStartedAt.getTime() < EMAIL_OTP_WINDOW_MS &&
+                    emailLimitDoc.requestCount >= MAX_EMAIL_OTP_PER_24H) {
+                    const lockUntil = new Date(now.getTime() + EMAIL_OTP_WINDOW_MS);
+                    emailLimitDoc.lockedUntil = lockUntil;
+                    emailLimitDoc.expiresAt = lockUntil;
+                    await emailLimitDoc.save();
+                    return next(new types_js_1.AppError('You have requested more than 3 sign-in codes for this email. For security, this email is locked for 24 hours. Please continue with Google.', 429));
                 }
             }
             else {
