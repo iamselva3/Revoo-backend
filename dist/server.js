@@ -9,7 +9,6 @@ const connection_js_1 = require("./infrastructure/database/connection.js");
 const AdminUser_js_1 = require("./infrastructure/database/models/AdminUser.js");
 const seed_js_1 = require("./infrastructure/database/seeds/seed.js");
 const geoSeed_js_1 = require("./infrastructure/database/seeds/geoSeed.js");
-const employeeSeed_js_1 = require("./infrastructure/database/seeds/employeeSeed.js");
 const brandArrangementSeed_js_1 = require("./infrastructure/database/seeds/brandArrangementSeed.js");
 const appleModelsSeed_js_1 = require("./infrastructure/database/seeds/appleModelsSeed.js");
 const phoneCatalogSeed_js_1 = require("./infrastructure/database/seeds/phoneCatalogSeed.js");
@@ -35,8 +34,6 @@ async function bootstrap() {
             }
             // Ensure India States, Cities, and Pincodes are seeded in DB
             await (0, geoSeed_js_1.seedGeoDataIfNeeded)();
-            // Ensure Collection Partners & Employees are seeded across Tamil Nadu
-            await (0, employeeSeed_js_1.seedEmployeesIfNeeded)();
             // Ensure exact 22 phone brands arrangement & models
             await (0, brandArrangementSeed_js_1.seedBrandArrangementIfNeeded)();
             // Ensure exact 37 Apple phone models arrangement & variants

@@ -4,7 +4,6 @@ import { connectDatabase } from './infrastructure/database/connection.js';
 import { AdminUserModel } from './infrastructure/database/models/AdminUser.js';
 import { seedDatabase } from './infrastructure/database/seeds/seed.js';
 import { seedGeoDataIfNeeded } from './infrastructure/database/seeds/geoSeed.js';
-import { seedEmployeesIfNeeded } from './infrastructure/database/seeds/employeeSeed.js';
 import { seedBrandArrangementIfNeeded } from './infrastructure/database/seeds/brandArrangementSeed.js';
 import { seedAppleModelsArrangementIfNeeded } from './infrastructure/database/seeds/appleModelsSeed.js';
 import { runPhoneCatalogSeedIfNeeded } from './infrastructure/database/seeds/phoneCatalogSeed.js';
@@ -32,9 +31,6 @@ async function bootstrap() {
 
       // Ensure India States, Cities, and Pincodes are seeded in DB
       await seedGeoDataIfNeeded();
-
-      // Ensure Collection Partners & Employees are seeded across Tamil Nadu
-      await seedEmployeesIfNeeded();
 
       // Ensure exact 22 phone brands arrangement & models
       await seedBrandArrangementIfNeeded();
