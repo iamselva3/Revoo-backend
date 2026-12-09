@@ -695,10 +695,13 @@ describe('Pickup partner app', () => {
           expect.objectContaining({ label: 'Request number', value: guestReqNum }),
           expect.objectContaining({ label: 'Pickup partner', value: expect.stringContaining('Karthik R') }),
           expect.objectContaining({ label: 'IMEI / serial', value: '352098765432109' }),
-          expect.objectContaining({ label: 'What changed' }),
-          expect.objectContaining({ label: 'Checked condition' }),
+          expect.objectContaining({ label: 'Quoted price' }),
+          expect.objectContaining({ label: 'Price adjustment' }),
+          expect.objectContaining({ label: 'Partner changes' }),
+          expect.objectContaining({ label: 'Finalized amount' }),
         ])
       );
+      expect(guestDoorstepFields.some((f: any) => f.label === 'Checked price breakdown' || f.label === 'Checked condition')).toBe(false);
       custSpy.mockRestore();
 
       // Guest can track booking status via public booking number without exposing PII
@@ -716,6 +719,22 @@ describe('Pickup partner app', () => {
       expect(res.status).toBe(401);
       const login = await request(app).post('/api/v1/partner/login').send({ phone: '9876543210', pin: '482913' });
       expect(login.status).toBe(401);
+    });
+
+    test('GET /api/v1/employees/:id/collections separates recently assigned vs already done pickups newest-first', async () => {
+      const colRes = await asAdmin(request(app).get(`/api/v1/employees/${employeeId}/collections`));
+      expect(colRes.status).toBe(200);
+      expect(colRes.body.success).toBe(true);
+      expect(Array.isArray(colRes.body.data.recentlyAssigned)).toBe(true);
+      expect(Array.isArray(colRes.body.data.alreadyDone)).toBe(true);
+      expect(colRes.body.data.alreadyDone.length).toBeGreaterThanOrEqual(1);
+      expect(colRes.body.data.counts).toEqual({
+        recentlyAssigned: colRes.body.data.recentlyAssigned.length,
+        alreadyDone: colRes.body.data.alreadyDone.length,
+      });
+
+      const notFound = await asAdmin(request(app).get('/api/v1/employees/not-an-id/collections'));
+      expect(notFound.status).toBe(404);
     });
   });
 });

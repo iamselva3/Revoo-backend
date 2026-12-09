@@ -389,7 +389,7 @@ class PartnerController {
                 $or: orFilters,
             })
                 .populate('deviceDetails.modelId', 'imageUrl name')
-                .sort({ 'assignedCollector.scheduledDate': 1, updatedAt: -1 })
+                .sort({ updatedAt: -1, createdAt: -1 })
                 .limit(50)
                 .lean();
             const data = requests
@@ -400,6 +400,8 @@ class PartnerController {
                     id: String(r._id),
                     requestNumber: displayNumber(r.requestNumber),
                     status: r.status,
+                    createdAt: r.createdAt,
+                    updatedAt: r.updatedAt,
                     device: {
                         brandName: r.deviceDetails?.brandName,
                         modelName: r.deviceDetails?.modelName || model?.name,
@@ -428,8 +430,13 @@ class PartnerController {
                         : undefined,
                 };
             })
-                // Pending doorstep check first, already-checked bookings underneath
-                .sort((a, b) => Number(Boolean(a.doorstepCheck)) - Number(Boolean(b.doorstepCheck)));
+                // Pending doorstep check first, newest first within each group
+                .sort((a, b) => {
+                const doneDiff = Number(Boolean(a.doorstepCheck)) - Number(Boolean(b.doorstepCheck));
+                if (doneDiff !== 0)
+                    return doneDiff;
+                return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
+            });
             res.status(200).json({ success: true, data });
         }
         catch (err) {

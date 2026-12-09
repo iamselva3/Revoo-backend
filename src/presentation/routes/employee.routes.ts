@@ -11,6 +11,7 @@ router.get('/recommend', authenticateAdmin, EmployeeController.recommendStaff);
 
 // Management CRUD routes
 router.get('/', authenticateAdmin, EmployeeController.listEmployees);
+router.get('/:id/collections', authenticateAdmin, EmployeeController.getEmployeeCollections);
 router.post('/', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), EmployeeController.createEmployee);
 router.put('/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), EmployeeController.updateEmployee);
 router.delete('/:id', authenticateAdmin, requireAdminRoles(AdminRole.ADMIN), EmployeeController.deleteEmployee);

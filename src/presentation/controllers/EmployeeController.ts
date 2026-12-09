@@ -1,5 +1,8 @@
+import mongoose from 'mongoose';
 import { Request, Response, NextFunction } from 'express';
 import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
+import { BuybackRequestModel } from '../../infrastructure/database/models/BuybackRequest.js';
+import { DoorstepCheckModel } from '../../infrastructure/database/models/DoorstepCheck.js';
 import { createWithUniqueSequence } from '../../infrastructure/database/sequence.js';
 import { TokenService } from '../../infrastructure/security/tokenService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
@@ -318,6 +321,141 @@ export class EmployeeController {
       return res.status(200).json({ success: true, message: 'Employee removed successfully' });
     } catch (err) {
       console.error('[EmployeeController] deleteEmployee error:', err);
+      return next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/employees/:id/collections
+   * Returns an employee's pickups split into `recentlyAssigned` (pending) and `alreadyDone` (checked/completed), newest first.
+   */
+  static async getEmployeeCollections(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = String(req.params.id || '');
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return next(new AppError('Employee not found', 404));
+      }
+
+      const employee = await EmployeeModel.findById(id).select('+partnerPinEncrypted');
+      if (!employee) {
+        return next(new AppError('Employee not found', 404));
+      }
+
+      const staffName = String(employee.fullName || '').trim();
+      const orFilters: any[] = [{ 'assignedCollector.staffId': employee._id }];
+      if (staffName) {
+        orFilters.push({
+          'assignedCollector.staffName': { $regex: `^\\s*${escapeRegex(staffName)}\\s*$`, $options: 'i' },
+        });
+      }
+
+      const [assignedRequests, checks] = await Promise.all([
+        BuybackRequestModel.find({ $or: orFilters }).sort({ updatedAt: -1, createdAt: -1 }).lean(),
+        DoorstepCheckModel.find({ partnerId: employee._id }).sort({ createdAt: -1 }).lean(),
+      ]);
+
+      const PENDING_COLLECTION_STATUSES = new Set([
+        'SUBMITTED',
+        'UNDER_REVIEW',
+        'COLLECTION_SCHEDULED',
+        'ASSIGNED_FOR_COLLECTION',
+      ]);
+
+      const recentlyAssigned: any[] = [];
+      const alreadyDone: any[] = [];
+      const seenRequestIds = new Set<string>();
+
+      for (const r of assignedRequests as any[]) {
+        const rid = String(r._id);
+        seenRequestIds.add(rid);
+        const item = {
+          requestId: rid,
+          requestNumber: String(r.requestNumber || '').replace(/^REV-/i, 'GENIE-'),
+          status: r.status,
+          device: {
+            brandName: r.deviceDetails?.brandName || '',
+            modelName: r.deviceDetails?.modelName || '',
+            storage: r.deviceDetails?.storageCapacity || '',
+          },
+          customer: {
+            fullName: r.customerDetails?.fullName || '',
+            phone: r.customerDetails?.phone || '',
+            alternatePhone: r.customerDetails?.alternatePhone || undefined,
+          },
+          pickupAddress: {
+            street: r.pickupAddress?.street || '',
+            area: r.pickupAddress?.area || '',
+            city: r.pickupAddress?.city || '',
+            pincode: r.pickupAddress?.pincode || '',
+          },
+          scheduledDate: r.assignedCollector?.scheduledDate || r.scheduledPickupDate || null,
+          timeSlot: r.assignedCollector?.timeSlot || r.preferredTimeWindow || null,
+          quotedAmount: Number(r.indicativeEstimate?.estimatedAmount) || 0,
+          finalAmount: r.doorstepCheck?.finalAmount ?? null,
+          outcome: r.doorstepCheck?.outcome ?? null,
+          checkedAt: r.doorstepCheck?.checkedAt || null,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        };
+
+        if (!r.doorstepCheck && PENDING_COLLECTION_STATUSES.has(r.status)) {
+          recentlyAssigned.push(item);
+        } else {
+          alreadyDone.push(item);
+        }
+      }
+
+      // Include any ad-hoc checks performed by this partner even if not pre-assigned
+      for (const c of checks as any[]) {
+        const rid = c.requestId ? String(c.requestId) : '';
+        if (rid && seenRequestIds.has(rid)) continue;
+        alreadyDone.push({
+          requestId: rid || String(c._id),
+          requestNumber: String(c.requestNumber || '').replace(/^REV-/i, 'GENIE-'),
+          status: c.outcome === 'AGREED' ? 'RECEIVED_BY_PARTNER' : 'CANCELLED',
+          device: {
+            brandName: c.device?.brandName || '',
+            modelName: c.device?.modelName || '',
+            storage: c.device?.checkedStorage || c.device?.bookedStorage || '',
+          },
+          customer: { fullName: '', phone: '' },
+          pickupAddress: { street: '', area: '', city: '', pincode: '' },
+          scheduledDate: null,
+          timeSlot: null,
+          quotedAmount: Number(c.quotedAmount) || 0,
+          finalAmount: Number(c.finalAmount) || 0,
+          outcome: c.outcome,
+          checkedAt: c.createdAt,
+          createdAt: c.createdAt,
+          updatedAt: c.createdAt,
+        });
+      }
+
+      alreadyDone.sort((a, b) => {
+        const ta = new Date(b.checkedAt || b.updatedAt || b.createdAt || 0).getTime();
+        const tb = new Date(a.checkedAt || a.updatedAt || a.createdAt || 0).getTime();
+        return ta - tb;
+      });
+      recentlyAssigned.sort((a, b) => {
+        const ta = new Date(b.updatedAt || b.createdAt || 0).getTime();
+        const tb = new Date(a.updatedAt || a.createdAt || 0).getTime();
+        return ta - tb;
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          employee: serializeAdminEmployee(employee),
+          recentlyAssigned,
+          alreadyDone,
+          counts: {
+            recentlyAssigned: recentlyAssigned.length,
+            alreadyDone: alreadyDone.length,
+          },
+        },
+      });
+    } catch (err) {
+      console.error('[EmployeeController] getEmployeeCollections error:', err);
       return next(err);
     }
   }
