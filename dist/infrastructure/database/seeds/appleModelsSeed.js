@@ -155,7 +155,9 @@ async function seedAppleModelsArrangementIfNeeded() {
                     variant.capacity = capacity;
                     variant.ram = spec.ram;
                     variant.storage = storage;
-                    variant.priceModifier = modifier;
+                    if (variant.priceModifier === undefined || variant.priceModifier === null) {
+                        variant.priceModifier = modifier;
+                    }
                     variant.isPublished = true;
                     await variant.save();
                 }
@@ -184,7 +186,7 @@ async function seedAppleModelsArrangementIfNeeded() {
                         isActive: true,
                     });
                 }
-                else {
+                else if (rule.storagePriceAdjustment === undefined || rule.storagePriceAdjustment === null) {
                     rule.storagePriceAdjustment = modifier;
                     await rule.save();
                 }
