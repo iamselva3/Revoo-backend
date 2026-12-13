@@ -211,6 +211,27 @@ describe('Pickup partner app', () => {
         .set('Authorization', `Bearer ${otherToken}`);
       expect(otherRes.status).toBe(200);
       expect(otherRes.body.data).toEqual([]);
+
+      // Safeguard: unassigned partner cannot open, price, or submit check for this booking
+      const unassignedGet = await request(app)
+        .get(`/api/v1/partner/requests/${requestNumber}`)
+        .set('Authorization', `Bearer ${otherToken}`);
+      expect(unassignedGet.status).toBe(403);
+      expect(unassignedGet.body.message).toMatch(/not assigned for you/i);
+
+      const unassignedPrice = await request(app)
+        .post(`/api/v1/partner/requests/${requestNumber}/price`)
+        .set('Authorization', `Bearer ${otherToken}`)
+        .send({ condition: customerAnswers });
+      expect(unassignedPrice.status).toBe(403);
+      expect(unassignedPrice.body.message).toMatch(/not assigned for you/i);
+
+      const unassignedCheck = await request(app)
+        .post(`/api/v1/partner/requests/${requestNumber}/checks`)
+        .set('Authorization', `Bearer ${otherToken}`)
+        .send({ condition: customerAnswers, outcome: 'AGREED' });
+      expect(unassignedCheck.status).toBe(403);
+      expect(unassignedCheck.body.message).toMatch(/not assigned for you/i);
     });
 
     test('typing or scanning the booking number shows the customer, the device, their answers and the quote', async () => {
@@ -529,8 +550,8 @@ describe('Pickup partner app', () => {
     });
 
     test('partner DECLINED/NOT_BUYABLE updates request status to rejected/cancelled and admin can edit status or record doorstep payout', async () => {
-      const mkBooking = async () =>
-        request(app)
+      const mkBooking = async () => {
+        const b = await request(app)
           .post('/api/v1/requests')
           .set('Authorization', `Bearer ${customerToken}`)
           .send({
@@ -547,6 +568,14 @@ describe('Pickup partner app', () => {
               pincode: '600040',
             },
           });
+        await asAdmin(request(app).post(`/api/v1/requests/admin/${b.body.data._id}/assign-collection`)).send({
+          collectorStaffId: employeeId,
+          collectorStaffName: 'Karthik R',
+          scheduledDate: '2026-12-10',
+          timeSlot: 'Morning (10:00 AM - 01:00 PM)',
+        });
+        return b;
+      };
 
       const bDeclined = await mkBooking();
       const decRes = await asPartner(
@@ -674,6 +703,25 @@ describe('Pickup partner app', () => {
       );
       custSpy.mockClear();
 
+      // Safeguard: partner cannot check guest booking until Admin assigns it to them
+      const blockedBeforeAssign = await asPartner(request(app).post(`/api/v1/partner/requests/${guestReqNum}/checks`)).send({
+        condition: { ...customerAnswers, touchGlassCondition: 'CRACKED_GLASS' },
+        outcome: 'AGREED',
+      });
+      expect(blockedBeforeAssign.status).toBe(403);
+      expect(blockedBeforeAssign.body.message).toMatch(/not assigned for you/i);
+
+      // Admin allocates the guest booking to Karthik R
+      const assignGuestRes = await asAdmin(
+        request(app).post(`/api/v1/requests/admin/${created.body.data._id}/assign-collection`)
+      ).send({
+        collectorStaffId: employeeId,
+        collectorStaffName: 'Karthik R',
+        scheduledDate: '2026-12-10',
+        timeSlot: 'Morning (10:00 AM - 01:00 PM)',
+      });
+      expect(assignGuestRes.status).toBe(200);
+
       // Delivery partner confirms doorstep check -> all details emailed to guest contact email
       const checkRes = await asPartner(request(app).post(`/api/v1/partner/requests/${guestReqNum}/checks`)).send({
         condition: { ...customerAnswers, touchGlassCondition: 'CRACKED_GLASS' },
@@ -735,6 +783,63 @@ describe('Pickup partner app', () => {
 
       const notFound = await asAdmin(request(app).get('/api/v1/employees/not-an-id/collections'));
       expect(notFound.status).toBe(404);
+    });
+  });
+
+  describe('Vendor & Franchise Registration', () => {
+    test('public registration validates fields, stores entry, and Admin can list/add/update/delete vendors', async () => {
+      const invalidRes = await request(app).post('/api/v1/vendors/register').send({
+        name: 'Sri Murugan Mobiles',
+        phone: '123',
+        address: '12 Bazaar St',
+        city: 'Coimbatore',
+        district: 'Coimbatore',
+        state: 'Tamil Nadu',
+      });
+      expect(invalidRes.status).toBe(400);
+
+      const pubRes = await request(app).post('/api/v1/vendors/register').send({
+        name: 'Sri Murugan Mobiles',
+        phone: '+91 98422 55443',
+        address: '12 Cross Cut Road, Gandhipuram',
+        city: 'Coimbatore',
+        district: 'Coimbatore',
+        state: 'Tamil Nadu',
+      });
+      expect(pubRes.status).toBe(201);
+      expect(pubRes.body.data.phone).toBe('9842255443');
+      expect(pubRes.body.data.source).toBe('WEBSITE');
+      expect(pubRes.body.data.status).toBe('NEW');
+
+      const unauthAdmin = await request(app).get('/api/v1/vendors/admin');
+      expect(unauthAdmin.status).toBe(401);
+
+      const listRes = await asAdmin(request(app).get('/api/v1/vendors/admin?search=Gandhipuram'));
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data.length).toBe(1);
+      expect(listRes.body.summary.newCount).toBeGreaterThanOrEqual(1);
+
+      const adminAdd = await asAdmin(request(app).post('/api/v1/vendors/admin')).send({
+        name: 'Kovai Franchise Hub',
+        phone: '9843011223',
+        address: '88 DB Road, RS Puram',
+        city: 'Coimbatore',
+        district: 'Coimbatore',
+        state: 'Tamil Nadu',
+        status: 'APPROVED',
+      });
+      expect(adminAdd.status).toBe(201);
+      expect(adminAdd.body.data.source).toBe('ADMIN');
+      expect(adminAdd.body.data.status).toBe('APPROVED');
+
+      const updRes = await asAdmin(
+        request(app).patch(`/api/v1/vendors/admin/${pubRes.body.data._id}`)
+      ).send({ status: 'CONTACTED', notes: 'Called owner' });
+      expect(updRes.status).toBe(200);
+      expect(updRes.body.data.status).toBe('CONTACTED');
+
+      const delRes = await asAdmin(request(app).delete(`/api/v1/vendors/admin/${adminAdd.body.data._id}`));
+      expect(delRes.status).toBe(200);
     });
   });
 });

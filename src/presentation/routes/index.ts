@@ -9,6 +9,7 @@ import geoRoutes from './geo.routes.js';
 import employeeRoutes from './employee.routes.js';
 import aiRoutes from './ai.routes.js';
 import partnerRoutes from './partner.routes.js';
+import vendorRoutes from './vendor.routes.js';
 
 const router = Router();
 
@@ -22,6 +23,7 @@ router.use('/geo', geoRoutes);
 router.use('/employees', employeeRoutes);
 router.use('/ai', aiRoutes);
 router.use('/partner', partnerRoutes);
+router.use('/vendors', vendorRoutes);
 
 // Health check endpoint
 router.get('/health', (req, res) => {

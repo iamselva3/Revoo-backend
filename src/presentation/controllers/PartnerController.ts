@@ -50,6 +50,21 @@ const partnerView = (e: any) => ({
 const maskAccount = (v?: string) => (v ? `•••• ${String(v).slice(-4)}` : undefined);
 const displayNumber = (n?: string) => (n ? String(n).replace(/^REV-/i, 'GENIE-') : n);
 
+const NOT_ASSIGNED_MESSAGE = 'This order is not assigned for you. Please check back your assigned orders.';
+
+/** Safeguard: only the partner allocated by Admin may open, price, or submit a check for a booking. */
+const isAssignedToPartner = (request: any, partner: { id: string; fullName?: string }): boolean => {
+  const assignedId = request?.assignedCollector?.staffId ? String(request.assignedCollector.staffId) : '';
+  if (assignedId && assignedId === String(partner.id)) return true;
+
+  const assignedName = String(request?.assignedCollector?.staffName || '').trim().toLowerCase();
+  const partnerName = String(partner.fullName || '').trim().toLowerCase();
+  // Match by name only when staffId is absent (or matches) so two staff never collide
+  if (!assignedId && assignedName && partnerName && assignedName === partnerName) return true;
+
+  return false;
+};
+
 /** "GENIE-2026-1011", "genie 2026 1011", a QR link ".../partner?r=GENIE-2026-1011" or the Mongo id. */
 const findRequest = async (ref: string) => {
   let raw: string;
@@ -218,6 +233,9 @@ export class PartnerController {
     try {
       const request = await findRequest(req.params.ref);
       if (!request) return next(new AppError('No booking found with this number. Check the number and try again.', 404));
+      if (!isAssignedToPartner(request, req.partner!)) {
+        return next(new AppError(NOT_ASSIGNED_MESSAGE, 403));
+      }
       const view = await requestView(request);
       const declaredRaw = request.declaredCondition as any;
       const declaredCondition = declaredRaw?.toObject ? declaredRaw.toObject() : declaredRaw || {};
@@ -233,6 +251,9 @@ export class PartnerController {
     try {
       const request = await findRequest(req.params.ref);
       if (!request) return next(new AppError('No booking found with this number.', 404));
+      if (!isAssignedToPartner(request, req.partner!)) {
+        return next(new AppError(NOT_ASSIGNED_MESSAGE, 403));
+      }
       const pricing = await DoorstepPricing.quote(request, {
         variantId: typeof req.body?.variantId === 'string' ? req.body.variantId : undefined,
         condition: req.body?.condition,
@@ -249,6 +270,9 @@ export class PartnerController {
     try {
       const request = await findRequest(req.params.ref);
       if (!request) return next(new AppError('No booking found with this number.', 404));
+      if (!isAssignedToPartner(request, req.partner!)) {
+        return next(new AppError(NOT_ASSIGNED_MESSAGE, 403));
+      }
       if (CLOSED_STATUSES.includes(request.status)) {
         return next(new AppError('This booking is already closed. Please call the Genie team.', 409));
       }
