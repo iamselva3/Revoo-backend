@@ -3,6 +3,8 @@
  * phones and variants with ours.
  */
 import { readTurncashPrices, TurncashReadError, TURNCASH_BASE, Fetcher } from './turncashSource.js';
+import { readDofyPrices, DOFY_BASE } from '../competitors/dofySource.js';
+import { readCashifyPrices, CASHIFY_BASE } from '../competitors/cashifySource.js';
 import { matchTurncash, normalizeName, parseCapacity } from './turncashMatch.js';
 
 // ---- A small copy of turncash.in (5 brands x 100 filler phones, plus the phones under test) ----
@@ -214,5 +216,81 @@ describe('Pairing their phones with ours', () => {
     expect(parseCapacity('12 / 256gb')).toEqual({ ram: '12GB', storage: '256GB' });
     expect(parseCapacity('/ 256gb')).toEqual({ ram: null, storage: '256GB' });
     expect(parseCapacity('Standard')).toBeNull();
+  });
+});
+
+describe('Competitor price readers (Dofy & Cashify)', () => {
+  test('readDofyPrices extracts model variants and MaximumValue from __NEXT_DATA__', async () => {
+    const mockNext = (props: any) =>
+      `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: props } })}</script></html>`;
+
+    const fetcher: Fetcher = async (url) => {
+      if (url === `${DOFY_BASE}/in-en/india/sell-old-phone/apple`) {
+        return mockNext({
+          selectBrand: { Name: 'Apple', DisplayName: 'Apple' },
+          selectModel: [{ Name: 'Apple iPhone 11', Slug: 'apple-iphone-11' }],
+        });
+      }
+      if (url === `${DOFY_BASE}/in-en/india/sell-old-phone/apple/apple-iphone-11`) {
+        return mockNext({
+          selectVariant: [
+            { BrandMasterName: 'Apple', SeriesModelName: 'Apple iPhone 11', Name: '64 GB', MaximumValue: 11230, DisplayInList: true },
+            { BrandMasterName: 'Apple', SeriesModelName: 'Apple iPhone 11', Name: '128 GB', MaximumValue: 12090, DisplayInList: true },
+          ],
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const snap = await readDofyPrices('apple', fetcher);
+    expect(snap.brandPages).toBe(1);
+    expect(snap.phones).toHaveLength(1);
+    expect(snap.phones[0]).toMatchObject({
+      brandSlug: 'apple',
+      brandName: 'Apple',
+      model: 'iPhone 11',
+      variants: [
+        { variant: '64GB', price: 11230 },
+        { variant: '128GB', price: 12090 },
+      ],
+    });
+  });
+
+  test('readCashifyPrices extracts brand models and variant itemProp prices while ignoring footer cross-links', async () => {
+    const fetcher: Fetcher = async (url) => {
+      if (url === `${CASHIFY_BASE}/sell-old-mobile-phone/sell-apple`) {
+        return `
+          <a href="/sell-old-mobile-phone/used-apple-iphone-11">iPhone 11</a>
+          <a href="/sell-old-mobile-phone/used-samsung-galaxy-note-20">Note 20</a>
+        `;
+      }
+      if (url === `${CASHIFY_BASE}/sell-old-mobile-phone/used-apple-iphone-11`) {
+        return `
+          <h1>Sell Old Apple iPhone 11</h1>
+          <a href="/sell-old-mobile-phone/used-apple-iphone-11-4-gb-64-gb">64 GB</a>
+          <a href="/sell-old-mobile-phone/used-apple-iphone-11-4-gb-128-gb">128 GB</a>
+        `;
+      }
+      if (url === `${CASHIFY_BASE}/sell-old-mobile-phone/used-apple-iphone-11-4-gb-64-gb`) {
+        return `<span itemProp="price">12680</span>`;
+      }
+      if (url === `${CASHIFY_BASE}/sell-old-mobile-phone/used-apple-iphone-11-4-gb-128-gb`) {
+        return `<span itemProp="price">13910</span>`;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const snap = await readCashifyPrices('apple', fetcher);
+    expect(snap.brandPages).toBe(1);
+    expect(snap.phones).toHaveLength(1);
+    expect(snap.phones[0]).toMatchObject({
+      brandSlug: 'apple',
+      brandName: 'Apple',
+      model: 'iPhone 11',
+      variants: [
+        { variant: '4GB / 64GB', price: 12680 },
+        { variant: '4GB / 128GB', price: 13910 },
+      ],
+    });
   });
 });

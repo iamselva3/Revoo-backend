@@ -37,7 +37,7 @@ exports.PriceSyncModel = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
 const ActorSchema = new mongoose_1.Schema({ adminId: String, name: String }, { _id: false });
 const PriceSyncSchema = new mongoose_1.Schema({
-    source: { type: String, enum: ['TURNCASH'], default: 'TURNCASH' },
+    source: { type: String, enum: ['TURNCASH', 'DOFY', 'CASHIFY'], default: 'TURNCASH', index: true },
     status: { type: String, enum: ['SCANNED', 'APPLYING', 'APPLIED', 'UNDOING', 'UNDONE'], default: 'SCANNED', index: true },
     scannedAt: { type: Date, required: true, index: true },
     scannedBy: ActorSchema,

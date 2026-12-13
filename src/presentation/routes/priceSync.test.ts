@@ -9,7 +9,7 @@ import { StorageVariantModel } from '../../infrastructure/database/models/Storag
 import { PriceSyncModel } from '../../infrastructure/database/models/PriceSync.js';
 import { AuditLogModel } from '../../infrastructure/database/models/AuditLog.js';
 import { TurncashReadError, TurncashSnapshot } from '../../infrastructure/pricing/turncash/turncashSource.js';
-import { turncashReader } from '../controllers/PriceSyncController.js';
+import { turncashReader, dofyReader, cashifyReader } from '../controllers/PriceSyncController.js';
 import { TurncashAutoSyncService, getIstScheduledSlot, turncashProbe } from '../../infrastructure/pricing/turncash/TurncashAutoSyncService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { TokenService } from '../../infrastructure/security/tokenService.js';
@@ -265,5 +265,72 @@ describe('Turncash price check (admin)', () => {
     // At 6:00 PM IST in OFF mode, scheduled check runs again
     const run18 = await TurncashAutoSyncService.checkAndRunDueSync(ist6pm);
     expect(run18).toEqual({ ran: true, status: 'NO_CHANGES', updatedCount: 0 });
+  });
+
+  test('supports Dofy and Cashify competitor scans without affecting Turncash history', async () => {
+    jest.spyOn(dofyReader, 'read').mockResolvedValue({
+      fetchedAt: new Date(),
+      revision: null,
+      catalogue: 'dofy-vivo',
+      phones: [
+        {
+          brandSlug: 'vivo',
+          brandName: 'Vivo',
+          model: 'Vivo S2 FE',
+          url: 'https://www.dofy.in/in-en/india/sell-old-phone/vivo/vivo-s2-fe',
+          variants: [
+            { variant: '6GB / 128GB', price: 21500 },
+            { variant: '8GB / 128GB', price: 22500 },
+          ],
+        },
+      ],
+      hidden: [],
+      noPrice: [],
+      brandPages: 1,
+      modelsOnPages: 1,
+    });
+    jest.spyOn(cashifyReader, 'read').mockResolvedValue({
+      fetchedAt: new Date(),
+      revision: null,
+      catalogue: 'cashify-vivo',
+      phones: [
+        {
+          brandSlug: 'vivo',
+          brandName: 'Vivo',
+          model: 'S2 FE',
+          url: 'https://www.cashify.in/sell-old-mobile-phone/used-vivo-s2-fe',
+          variants: [
+            { variant: '6GB / 128GB', price: 25500 },
+            { variant: '8GB / 128GB', price: 26500 },
+          ],
+        },
+      ],
+      hidden: [],
+      noPrice: [],
+      brandPages: 1,
+      modelsOnPages: 1,
+    });
+
+    const dofyScan = await request(app)
+      .post('/api/v1/pricing/turncash/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ source: 'DOFY', brandSlug: 'vivo' });
+    expect(dofyScan.status).toBe(201);
+    expect(dofyScan.body.data.source).toBe('DOFY');
+    expect(dofyScan.body.data.summary.different).toBe(2);
+
+    const cashifyScan = await request(app)
+      .post('/api/v1/pricing/turncash/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ source: 'CASHIFY', brandSlug: 'vivo' });
+    expect(cashifyScan.status).toBe(201);
+    expect(cashifyScan.body.data.source).toBe('CASHIFY');
+    expect(cashifyScan.body.data.summary.turncashHigher).toBe(2);
+
+    const dofyHistory = await request(app)
+      .get('/api/v1/pricing/turncash/syncs?source=DOFY')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(dofyHistory.status).toBe(200);
+    expect(dofyHistory.body.data.every((s: any) => s.source === 'DOFY')).toBe(true);
   });
 });

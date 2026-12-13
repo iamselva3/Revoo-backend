@@ -3,19 +3,23 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PriceSyncController = exports.SCAN_VALID_MINUTES = exports.turncashReader = void 0;
+exports.PriceSyncController = exports.SCAN_VALID_MINUTES = exports.cashifyReader = exports.dofyReader = exports.turncashReader = void 0;
 const mongoose_1 = __importDefault(require("mongoose"));
 const Brand_js_1 = require("../../infrastructure/database/models/Brand.js");
 const SmartphoneModel_js_1 = require("../../infrastructure/database/models/SmartphoneModel.js");
 const StorageVariant_js_1 = require("../../infrastructure/database/models/StorageVariant.js");
 const PriceSync_js_1 = require("../../infrastructure/database/models/PriceSync.js");
 const turncashSource_js_1 = require("../../infrastructure/pricing/turncash/turncashSource.js");
+const dofySource_js_1 = require("../../infrastructure/pricing/competitors/dofySource.js");
+const cashifySource_js_1 = require("../../infrastructure/pricing/competitors/cashifySource.js");
 const turncashMatch_js_1 = require("../../infrastructure/pricing/turncash/turncashMatch.js");
 const TurncashAutoSyncService_js_1 = require("../../infrastructure/pricing/turncash/TurncashAutoSyncService.js");
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
-/** Swappable in tests (the real one reads turncash.in). */
+/** Swappable in tests (the real ones read turncash.in, dofy.in, cashify.in). */
 exports.turncashReader = { read: () => (0, turncashSource_js_1.readTurncashPrices)() };
+exports.dofyReader = { read: (brandSlug) => (0, dofySource_js_1.readDofyPrices)(brandSlug) };
+exports.cashifyReader = { read: (brandSlug) => (0, cashifySource_js_1.readCashifyPrices)(brandSlug) };
 /** A scan is applied only while it's fresh: Turncash changes prices often. */
 exports.SCAN_VALID_MINUTES = 60;
 /** Scans nobody applied are kept this long. */
@@ -25,27 +29,49 @@ const actor = (req) => ({ adminId: req.admin?.id, name: req.admin?.fullName });
 const priceOf = (basePrice, modifier) => Math.max(0, Math.round((Number(basePrice) || 0) + (Number(modifier) || 0)));
 const validId = (id) => typeof id === 'string' && mongoose_1.default.Types.ObjectId.isValid(id);
 /** History list: everything but the long lists. */
-const SUMMARY_FIELDS = 'status scannedAt scannedBy turncash.revision summary applied.at applied.by applied.count undone.at undone.by undone.restored createdAt';
+const SUMMARY_FIELDS = 'source status scannedAt scannedBy turncash.revision turncash.catalogue summary applied.at applied.by applied.count undone.at undone.by undone.restored createdAt';
+const normalizeSource = (raw) => {
+    const s = String(raw || '').trim().toUpperCase();
+    if (s === 'DOFY' || s === 'CASHIFY')
+        return s;
+    return 'TURNCASH';
+};
 class PriceSyncController {
-    /** Core Turncash scan logic shared by the HTTP handler and the scheduled auto-sync. */
-    static async runScan(scannedBy) {
+    /** Core competitor price scan logic shared by Turncash, Dofy, Cashify and scheduled auto-sync. */
+    static async runScan(scannedBy, options) {
         if (scanRunning)
-            throw new types_js_1.AppError('A Turncash scan is already running. Please wait for it to finish.', 409);
+            throw new types_js_1.AppError('A price scan is already running. Please wait for it to finish.', 409);
         scanRunning = true;
+        const source = normalizeSource(options?.source);
+        const brandSlug = typeof options?.brandSlug === 'string' ? options.brandSlug.trim().toLowerCase() : undefined;
         try {
             let snapshot;
             try {
-                snapshot = await exports.turncashReader.read();
+                if (source === 'DOFY')
+                    snapshot = await exports.dofyReader.read(brandSlug);
+                else if (source === 'CASHIFY')
+                    snapshot = await exports.cashifyReader.read(brandSlug);
+                else
+                    snapshot = await exports.turncashReader.read();
             }
             catch (err) {
                 if (err instanceof turncashSource_js_1.TurncashReadError)
                     throw new types_js_1.AppError(`${err.message} Nothing was changed.`, 502);
                 throw err;
             }
-            const [brands, models] = await Promise.all([
+            const [brands, allModels] = await Promise.all([
                 Brand_js_1.BrandModel.find({}).select('name slug').lean(),
                 SmartphoneModel_js_1.SmartphoneModel.find({ ...(0, SmartphoneModel_js_1.deviceCategoryFilter)('phone'), isArchived: { $ne: true } }).select('name brandId basePrice').lean(),
             ]);
+            // When scanning a single competitor brand, scope our model comparison to that brand so un-scanned brands aren't listed as "missing".
+            const matchedBrand = brandSlug
+                ? brands.find((b) => b.slug.toLowerCase() === brandSlug ||
+                    b.name.toLowerCase() === brandSlug ||
+                    (brandSlug === 'google' && b.slug.toLowerCase() === 'google-pixel'))
+                : undefined;
+            const models = matchedBrand
+                ? allModels.filter((m) => String(m.brandId) === String(matchedBrand._id))
+                : allModels;
             const variants = await StorageVariant_js_1.StorageVariantModel.find({ modelId: { $in: models.map((m) => m._id) }, isPublished: true })
                 .select('modelId capacity priceModifier')
                 .lean();
@@ -61,6 +87,7 @@ class PriceSyncController {
                 .filter((p) => p.ourPrice !== p.turncashPrice)
                 .sort((a, b) => a.brandName.localeCompare(b.brandName) || a.modelName.localeCompare(b.modelName) || a.ourPrice - b.ourPrice);
             const sync = await PriceSync_js_1.PriceSyncModel.create({
+                source,
                 status: 'SCANNED',
                 scannedAt: snapshot.fetchedAt,
                 scannedBy,
@@ -100,10 +127,14 @@ class PriceSyncController {
             scanRunning = false;
         }
     }
-    /** Reads turncash.in now, compares every phone price with ours and saves the result (changes nothing). */
+    /** Reads turncash.in, dofy.in, or cashify.in now, compares phone prices with ours and saves the result (changes nothing). */
     static async scan(req, res, next) {
         try {
-            const sync = await PriceSyncController.runScan(actor(req));
+            const source = normalizeSource(req.body?.source ?? req.query?.source);
+            const brandSlug = typeof (req.body?.brandSlug ?? req.query?.brandSlug) === 'string'
+                ? String(req.body?.brandSlug ?? req.query?.brandSlug).trim()
+                : undefined;
+            const sync = await PriceSyncController.runScan(actor(req), { source, brandSlug });
             res.status(201).json({ success: true, data: sync });
         }
         catch (err) {
@@ -112,7 +143,15 @@ class PriceSyncController {
     }
     static async list(req, res, next) {
         try {
-            const syncs = await PriceSync_js_1.PriceSyncModel.find({}).select(SUMMARY_FIELDS).sort({ scannedAt: -1 }).limit(20).lean();
+            const rawSource = typeof req.query.source === 'string' ? req.query.source.trim().toUpperCase() : '';
+            const filter = {};
+            if (rawSource === 'DOFY' || rawSource === 'CASHIFY') {
+                filter.source = rawSource;
+            }
+            else if (rawSource === 'TURNCASH') {
+                filter.$or = [{ source: 'TURNCASH' }, { source: { $exists: false } }, { source: null }];
+            }
+            const syncs = await PriceSync_js_1.PriceSyncModel.find(filter).select(SUMMARY_FIELDS).sort({ scannedAt: -1 }).limit(20).lean();
             res.status(200).json({ success: true, data: syncs, meta: { scanValidMinutes: exports.SCAN_VALID_MINUTES } });
         }
         catch (err) {
