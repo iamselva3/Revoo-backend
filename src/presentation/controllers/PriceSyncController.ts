@@ -24,6 +24,21 @@ export const SCAN_VALID_MINUTES = 60;
 const KEEP_UNAPPLIED_DAYS = 30;
 
 let scanRunning = false;
+const scanJobState: {
+  running: boolean;
+  source: PriceSyncSource | null;
+  brandSlug: string | null;
+  startedAt: string | null;
+  lastError: string | null;
+  lastSyncId: string | null;
+} = {
+  running: false,
+  source: null,
+  brandSlug: null,
+  startedAt: null,
+  lastError: null,
+  lastSyncId: null,
+};
 
 const actor = (req: AuthenticatedAdminRequest) => ({ adminId: req.admin?.id, name: req.admin?.fullName });
 const priceOf = (basePrice: unknown, modifier: unknown) => Math.max(0, Math.round((Number(basePrice) || 0) + (Number(modifier) || 0)));
@@ -34,12 +49,12 @@ const SUMMARY_FIELDS = 'source status scannedAt scannedBy turncash.revision turn
 
 const normalizeSource = (raw: unknown): PriceSyncSource => {
   const s = String(raw || '').trim().toUpperCase();
-  if (s === 'DOFY' || s === 'CASHIFY') return s;
+  if (s === 'DOFY' || s === 'CASHIFY' || s === 'LOWEST_ALL') return s;
   return 'TURNCASH';
 };
 
 export class PriceSyncController {
-  /** Core competitor price scan logic shared by Turncash, Dofy, Cashify and scheduled auto-sync. */
+  /** Core competitor price scan logic shared by Turncash, Dofy, Cashify, Lowest-All-3, and scheduled auto-sync. */
   public static async runScan(
     scannedBy: { adminId?: string; name?: string },
     options?: { source?: PriceSyncSource; brandSlug?: string }
@@ -47,25 +62,19 @@ export class PriceSyncController {
     if (scanRunning) throw new AppError('A price scan is already running. Please wait for it to finish.', 409);
     scanRunning = true;
     const source: PriceSyncSource = normalizeSource(options?.source);
-    const brandSlug = typeof options?.brandSlug === 'string' ? options.brandSlug.trim().toLowerCase() : undefined;
+    const brandSlug = typeof options?.brandSlug === 'string' && options.brandSlug.trim() ? options.brandSlug.trim().toLowerCase() : undefined;
+    scanJobState.running = true;
+    scanJobState.source = source;
+    scanJobState.brandSlug = brandSlug || null;
+    scanJobState.startedAt = new Date().toISOString();
+    scanJobState.lastError = null;
 
     try {
-      let snapshot;
-      try {
-        if (source === 'DOFY') snapshot = await dofyReader.read(brandSlug);
-        else if (source === 'CASHIFY') snapshot = await cashifyReader.read(brandSlug);
-        else snapshot = await turncashReader.read();
-      } catch (err) {
-        if (err instanceof TurncashReadError) throw new AppError(`${err.message} Nothing was changed.`, 502);
-        throw err;
-      }
-
       const [brands, allModels] = await Promise.all([
         BrandModel.find({}).select('name slug').lean(),
         SmartphoneModel.find({ ...deviceCategoryFilter('phone'), isArchived: { $ne: true } }).select('name brandId basePrice').lean(),
       ]);
 
-      // When scanning a single competitor brand, scope our model comparison to that brand so un-scanned brands aren't listed as "missing".
       const matchedBrand = brandSlug
         ? brands.find(
             (b) =>
@@ -88,11 +97,158 @@ export class PriceSyncController {
         variantsByModel.get(key)!.push({ _id: String(v._id), capacity: v.capacity, priceModifier: Number(v.priceModifier) || 0 });
       }
 
-      const result = matchTurncash(
-        snapshot.phones,
-        brands.map((b) => ({ _id: String(b._id), name: b.name, slug: b.slug })),
-        models.map((m) => ({ _id: String(m._id), brandId: String(m.brandId), name: m.name, basePrice: Number(m.basePrice) || 0, variants: variantsByModel.get(String(m._id)) || [] }))
-      );
+      const brandArgs = brands.map((b) => ({ _id: String(b._id), name: b.name, slug: b.slug }));
+      const modelArgs = models.map((m) => ({
+        _id: String(m._id),
+        brandId: String(m.brandId),
+        name: m.name,
+        basePrice: Number(m.basePrice) || 0,
+        variants: variantsByModel.get(String(m._id)) || [],
+      }));
+
+      if (source === 'LOWEST_ALL') {
+        const [tcRes, dofyRes, cashifyRes] = await Promise.allSettled([
+          turncashReader.read(),
+          dofyReader.read(brandSlug),
+          cashifyReader.read(brandSlug),
+        ]);
+
+        const tcSnap = tcRes.status === 'fulfilled' ? tcRes.value : null;
+        const dofySnap = dofyRes.status === 'fulfilled' ? dofyRes.value : null;
+        const cashifySnap = cashifyRes.status === 'fulfilled' ? cashifyRes.value : null;
+
+        if (!tcSnap && !dofySnap && !cashifySnap) {
+          throw new AppError('Could not read any competitor website (Turncash, Dofy, Cashify). Nothing was changed.', 502);
+        }
+
+        // If scanning a specific brand, filter Turncash phones to that brand too for apples-to-apples totals
+        const tcPhones = tcSnap
+          ? brandSlug
+            ? tcSnap.phones.filter((p) => p.brandSlug.toLowerCase() === brandSlug || (brandSlug === 'google' && p.brandSlug.toLowerCase() === 'google-pixel'))
+            : tcSnap.phones
+          : [];
+
+        const tcMatch = tcSnap ? matchTurncash(tcPhones, brandArgs, modelArgs) : null;
+        const dofyMatch = dofySnap ? matchTurncash(dofySnap.phones, brandArgs, modelArgs) : null;
+        const cashifyMatch = cashifySnap ? matchTurncash(cashifySnap.phones, brandArgs, modelArgs) : null;
+
+        type CombinedEntry = {
+          modelId: string;
+          variantId: string;
+          brandName: string;
+          modelName: string;
+          variant: string;
+          ourPrice: number;
+          turncashSitePrice?: number;
+          dofyPrice?: number;
+          cashifyPrice?: number;
+          turncashModel: string;
+          turncashVariant: string;
+          url?: string;
+        };
+
+        const byVariant = new Map<string, CombinedEntry>();
+        const ingest = (pairs: any[] | undefined, key: 'turncashSitePrice' | 'dofyPrice' | 'cashifyPrice') => {
+          for (const p of pairs || []) {
+            const id = String(p.variantId);
+            const cur: CombinedEntry = byVariant.get(id) || {
+              modelId: String(p.modelId),
+              variantId: id,
+              brandName: p.brandName,
+              modelName: p.modelName,
+              variant: p.variant,
+              ourPrice: p.ourPrice,
+              turncashModel: p.turncashModel,
+              turncashVariant: p.turncashVariant,
+              url: p.url,
+            };
+            cur[key] = p.turncashPrice;
+            if (!cur.url && p.url) cur.url = p.url;
+            byVariant.set(id, cur);
+          }
+        };
+
+        ingest(tcMatch?.pairs, 'turncashSitePrice');
+        ingest(dofyMatch?.pairs, 'dofyPrice');
+        ingest(cashifyMatch?.pairs, 'cashifyPrice');
+
+        const allMatched = [...byVariant.values()];
+        const changes = allMatched
+          .map((e) => {
+            const candidates: Array<{ src: 'TURNCASH' | 'DOFY' | 'CASHIFY'; price: number }> = [];
+            if (typeof e.turncashSitePrice === 'number' && e.turncashSitePrice > 0) candidates.push({ src: 'TURNCASH', price: e.turncashSitePrice });
+            if (typeof e.dofyPrice === 'number' && e.dofyPrice > 0) candidates.push({ src: 'DOFY', price: e.dofyPrice });
+            if (typeof e.cashifyPrice === 'number' && e.cashifyPrice > 0) candidates.push({ src: 'CASHIFY', price: e.cashifyPrice });
+            candidates.sort((a, b) => a.price - b.price);
+            const lowest = candidates[0];
+            if (!lowest) return null;
+            return {
+              ...e,
+              turncashPrice: lowest.price,
+              lowestSource: lowest.src,
+            };
+          })
+          .filter((c): c is NonNullable<typeof c> => Boolean(c && c.ourPrice !== c.turncashPrice))
+          .sort((a, b) => a.brandName.localeCompare(b.brandName) || a.modelName.localeCompare(b.modelName) || a.ourPrice - b.ourPrice);
+
+        const sync = await PriceSyncModel.create({
+          source: 'LOWEST_ALL',
+          status: 'SCANNED',
+          scannedAt: new Date(),
+          scannedBy,
+          turncash: {
+            revision: tcSnap?.revision ?? null,
+            catalogue: [
+              tcSnap ? 'turncash.in' : null,
+              dofySnap ? 'dofy.in' : null,
+              cashifySnap ? 'cashify.in' : null,
+            ]
+              .filter(Boolean)
+              .join(' + '),
+            brandPages: (tcSnap?.brandPages || 0) + (dofySnap?.brandPages || 0) + (cashifySnap?.brandPages || 0),
+            modelsOnPages: (tcSnap?.modelsOnPages || 0) + (dofySnap?.modelsOnPages || 0) + (cashifySnap?.modelsOnPages || 0),
+            phones: (tcSnap?.phones.length || 0) + (dofySnap?.phones.length || 0) + (cashifySnap?.phones.length || 0),
+            variants:
+              (tcSnap?.phones.reduce((s, p) => s + p.variants.length, 0) || 0) +
+              (dofySnap?.phones.reduce((s, p) => s + p.variants.length, 0) || 0) +
+              (cashifySnap?.phones.reduce((s, p) => s + p.variants.length, 0) || 0),
+            hidden: [],
+            noPrice: [],
+          },
+          summary: {
+            compared: allMatched.length,
+            same: allMatched.length - changes.length,
+            different: changes.length,
+            turncashHigher: changes.filter((c) => c.turncashPrice > c.ourPrice).length,
+            turncashLower: changes.filter((c) => c.turncashPrice < c.ourPrice).length,
+            turncashOnlyModels: 0,
+            turncashOnlyVariants: 0,
+            ourModelsNotOnTurncash: 0,
+            ourVariantsNotOnTurncash: 0,
+          },
+          changes,
+          turncashOnlyModels: [],
+          turncashOnlyVariants: [],
+          ourModelsNotOnTurncash: [],
+          ourVariantsNotOnTurncash: [],
+          nameDifferences: [],
+        });
+
+        scanJobState.lastSyncId = String(sync._id);
+        return sync;
+      }
+
+      let snapshot;
+      try {
+        if (source === 'DOFY') snapshot = await dofyReader.read(brandSlug);
+        else if (source === 'CASHIFY') snapshot = await cashifyReader.read(brandSlug);
+        else snapshot = await turncashReader.read();
+      } catch (err) {
+        if (err instanceof TurncashReadError) throw new AppError(`${err.message} Nothing was changed.`, 502);
+        throw err;
+      }
+
+      const result = matchTurncash(snapshot.phones, brandArgs, modelArgs);
 
       const changes = result.pairs
         .filter((p) => p.ourPrice !== p.turncashPrice)
@@ -135,19 +291,47 @@ export class PriceSyncController {
       // Housekeeping: scans nobody applied, after a month (they never changed anything)
       await PriceSyncModel.deleteMany({ status: 'SCANNED', scannedAt: { $lt: new Date(Date.now() - KEEP_UNAPPLIED_DAYS * 86_400_000) } });
 
-      return sync;
-    } finally {
-      scanRunning = false;
+        scanJobState.lastSyncId = String(sync._id);
+        return sync;
+      } catch (err: any) {
+        scanJobState.lastError = err?.message || 'Scan failed.';
+        throw err;
+      } finally {
+        scanRunning = false;
+        scanJobState.running = false;
+      }
     }
+
+  /** GET /pricing/turncash/scan-status */
+  public static async scanStatus(_req: AuthenticatedAdminRequest, res: Response) {
+    res.status(200).json({ success: true, data: { ...scanJobState } });
   }
 
-  /** Reads turncash.in, dofy.in, or cashify.in now, compares phone prices with ours and saves the result (changes nothing). */
+  /** Reads turncash.in, dofy.in, cashify.in, or all 3 (lowest price), compares with ours and saves the result. */
   public static async scan(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
     try {
       const source = normalizeSource(req.body?.source ?? req.query?.source);
       const brandSlug = typeof (req.body?.brandSlug ?? req.query?.brandSlug) === 'string'
         ? String(req.body?.brandSlug ?? req.query?.brandSlug).trim()
         : undefined;
+      const runAsync = Boolean(req.body?.async === true || req.query?.async === 'true');
+
+      if (runAsync) {
+        if (scanRunning) {
+          return next(new AppError('A price scan is already running. Please wait for it to finish.', 409));
+        }
+        const scanActor = actor(req);
+        void PriceSyncController.runScan(scanActor, { source, brandSlug }).catch((err) => {
+          console.error('[PriceSyncController] Background scan failed:', err);
+        });
+        return res.status(202).json({
+          success: true,
+          async: true,
+          message: 'Full competitor scan started in background.',
+          data: { running: true, source, brandSlug: brandSlug || null },
+        });
+      }
+
       const sync = await PriceSyncController.runScan(actor(req), { source, brandSlug });
       res.status(201).json({ success: true, data: sync });
     } catch (err) {
@@ -159,7 +343,7 @@ export class PriceSyncController {
     try {
       const rawSource = typeof req.query.source === 'string' ? req.query.source.trim().toUpperCase() : '';
       const filter: Record<string, any> = {};
-      if (rawSource === 'DOFY' || rawSource === 'CASHIFY') {
+      if (rawSource === 'DOFY' || rawSource === 'CASHIFY' || rawSource === 'LOWEST_ALL') {
         filter.source = rawSource;
       } else if (rawSource === 'TURNCASH') {
         filter.$or = [{ source: 'TURNCASH' }, { source: { $exists: false } }, { source: null }];

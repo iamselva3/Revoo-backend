@@ -332,5 +332,26 @@ describe('Turncash price check (admin)', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(dofyHistory.status).toBe(200);
     expect(dofyHistory.body.data.every((s: any) => s.source === 'DOFY')).toBe(true);
+
+    // Cross-site LOWEST_ALL picks the lowest price per variant across Turncash, Dofy & Cashify
+    jest.spyOn(turncashReader, 'read').mockResolvedValue(snapshot(22500, 23000));
+    const lowestScan = await request(app)
+      .post('/api/v1/pricing/turncash/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ source: 'LOWEST_ALL', brandSlug: 'vivo' });
+    expect(lowestScan.status).toBe(201);
+    expect(lowestScan.body.data.source).toBe('LOWEST_ALL');
+    const c6 = lowestScan.body.data.changes.find((c: any) => c.variant === '6GB / 128GB');
+    expect(c6.turncashSitePrice).toBe(22500);
+    expect(c6.dofyPrice).toBe(21500);
+    expect(c6.cashifyPrice).toBe(25500);
+    expect(c6.turncashPrice).toBe(21500);
+    expect(c6.lowestSource).toBe('DOFY');
+
+    const statusRes = await request(app)
+      .get('/api/v1/pricing/turncash/scan-status')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.data.running).toBe(false);
   });
 });

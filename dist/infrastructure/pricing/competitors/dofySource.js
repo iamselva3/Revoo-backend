@@ -114,7 +114,7 @@ async function readDofyPrices(brandSlug, fetcher = exports.fetchDofyText) {
         url: `${exports.DOFY_BASE}/in-en/india/sell-old-phone/${bp.brandSlug}/${m.slug}`,
     })));
     const phones = [];
-    const results = await mapLimit(modelTasks, 10, async (task) => {
+    const results = await mapLimit(modelTasks, 20, async (task) => {
         try {
             const html = await fetcher(task.url);
             const props = extractNextData(html);

@@ -13,6 +13,7 @@ router.get('/history/:modelId', auth_middleware_js_1.authenticateAdmin, PricingC
 const priceAdmin = [auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_js_1.requireAdminRoles)(types_js_1.AdminRole.ADMIN)];
 router.get('/turncash/auto-sync', ...priceAdmin, PriceSyncController_js_1.PriceSyncController.getAutoSync);
 router.put('/turncash/auto-sync', ...priceAdmin, PriceSyncController_js_1.PriceSyncController.setAutoSync);
+router.get('/turncash/scan-status', ...priceAdmin, PriceSyncController_js_1.PriceSyncController.scanStatus);
 router.post('/turncash/scan', ...priceAdmin, PriceSyncController_js_1.PriceSyncController.scan);
 router.get('/turncash/syncs', ...priceAdmin, PriceSyncController_js_1.PriceSyncController.list);
 router.get('/turncash/syncs/:id', ...priceAdmin, PriceSyncController_js_1.PriceSyncController.get);

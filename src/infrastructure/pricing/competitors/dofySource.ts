@@ -137,7 +137,7 @@ export async function readDofyPrices(
   );
 
   const phones: TurncashPhone[] = [];
-  const results = await mapLimit(modelTasks, 10, async (task) => {
+  const results = await mapLimit(modelTasks, 20, async (task) => {
     try {
       const html = await fetcher(task.url);
       const props = extractNextData(html);

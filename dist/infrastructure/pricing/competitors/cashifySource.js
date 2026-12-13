@@ -143,7 +143,7 @@ async function readCashifyPrices(brandSlug, fetcher = exports.fetchCashifyText) 
         url: `${exports.CASHIFY_BASE}${mPath}`,
     })));
     const phones = [];
-    const results = await mapLimit(modelTasks, 8, async (task) => {
+    const results = await mapLimit(modelTasks, 14, async (task) => {
         try {
             const modelHtml = await fetcher(task.url);
             const modelName = parseModelName(modelHtml, task.modelSlug, task.brandSlug);
@@ -151,7 +151,7 @@ async function readCashifyPrices(brandSlug, fetcher = exports.fetchCashifyText) 
             const variantPaths = [...new Set([...modelHtml.matchAll(variantRegex)].map((m) => m[1].toLowerCase()))];
             const variants = [];
             if (variantPaths.length > 0) {
-                const fetched = await mapLimit(variantPaths, 8, async (vPath) => {
+                const fetched = await mapLimit(variantPaths, 12, async (vPath) => {
                     const vSlug = vPath.replace(/^\/sell-old-mobile-phone\//, '');
                     const label = parseVariantFromSlug(vSlug, task.modelSlug);
                     if (!label)
