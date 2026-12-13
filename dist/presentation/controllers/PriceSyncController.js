@@ -40,7 +40,7 @@ const validId = (id) => typeof id === 'string' && mongoose_1.default.Types.Objec
 const SUMMARY_FIELDS = 'source status scannedAt scannedBy turncash.revision turncash.catalogue summary applied.at applied.by applied.count undone.at undone.by undone.restored createdAt';
 const normalizeSource = (raw) => {
     const s = String(raw || '').trim().toUpperCase();
-    if (s === 'DOFY' || s === 'CASHIFY' || s === 'LOWEST_ALL')
+    if (s === 'DOFY' || s === 'CASHIFY' || s === 'LOWEST_ALL' || s === 'HIGHEST_ALL')
         return s;
     return 'TURNCASH';
 };
@@ -88,7 +88,7 @@ class PriceSyncController {
                 basePrice: Number(m.basePrice) || 0,
                 variants: variantsByModel.get(String(m._id)) || [],
             }));
-            if (source === 'LOWEST_ALL') {
+            if (source === 'HIGHEST_ALL' || source === 'LOWEST_ALL') {
                 const [tcRes, dofyRes, cashifyRes] = await Promise.allSettled([
                     exports.turncashReader.read(),
                     exports.dofyReader.read(brandSlug),
@@ -143,20 +143,21 @@ class PriceSyncController {
                         candidates.push({ src: 'DOFY', price: e.dofyPrice });
                     if (typeof e.cashifyPrice === 'number' && e.cashifyPrice > 0)
                         candidates.push({ src: 'CASHIFY', price: e.cashifyPrice });
-                    candidates.sort((a, b) => a.price - b.price);
-                    const lowest = candidates[0];
-                    if (!lowest)
+                    const isHighest = source === 'HIGHEST_ALL';
+                    candidates.sort((a, b) => (isHighest ? b.price - a.price : a.price - b.price));
+                    const best = candidates[0];
+                    if (!best)
                         return null;
                     return {
                         ...e,
-                        turncashPrice: lowest.price,
-                        lowestSource: lowest.src,
+                        turncashPrice: best.price,
+                        ...(isHighest ? { highestSource: best.src } : { lowestSource: best.src }),
                     };
                 })
                     .filter((c) => Boolean(c && c.ourPrice !== c.turncashPrice))
                     .sort((a, b) => a.brandName.localeCompare(b.brandName) || a.modelName.localeCompare(b.modelName) || a.ourPrice - b.ourPrice);
                 const sync = await PriceSync_js_1.PriceSyncModel.create({
-                    source: 'LOWEST_ALL',
+                    source,
                     status: 'SCANNED',
                     scannedAt: new Date(),
                     scannedBy,
@@ -302,7 +303,7 @@ class PriceSyncController {
         try {
             const rawSource = typeof req.query.source === 'string' ? req.query.source.trim().toUpperCase() : '';
             const filter = {};
-            if (rawSource === 'DOFY' || rawSource === 'CASHIFY' || rawSource === 'LOWEST_ALL') {
+            if (rawSource === 'DOFY' || rawSource === 'CASHIFY' || rawSource === 'LOWEST_ALL' || rawSource === 'HIGHEST_ALL') {
                 filter.source = rawSource;
             }
             else if (rawSource === 'TURNCASH') {

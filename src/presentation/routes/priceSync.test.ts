@@ -199,16 +199,16 @@ describe('Turncash price check (admin)', () => {
     expect((await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${empty.body.data._id}/apply`)).send({ variantIds: [] })).status).toBe(400);
   });
 
-  test('auto-sync toggle: ON checks every minute via revision probe, OFF runs strictly at 11 AM & 6 PM IST', async () => {
+  test('auto-sync is disabled in manual-only mode (neither 1-min live nor 11 AM / 6 PM IST auto-updates)', async () => {
     // Only Admin / Super Admin can read or toggle auto-sync
     expect((await request(app).get('/api/v1/pricing/turncash/auto-sync')).status).toBe(401);
     expect((await request(app).put('/api/v1/pricing/turncash/auto-sync').set('Authorization', `Bearer ${opsToken}`).send({ enabled: false })).status).toBe(403);
 
     const initial = await asAdmin(request(app).get('/api/v1/pricing/turncash/auto-sync'));
     expect(initial.status).toBe(200);
-    expect(initial.body.data.enabled).toBe(true);
-    expect(initial.body.data.mode).toBe('LIVE_1M');
-    expect(initial.body.data.schedule).toEqual(['11:00 AM IST', '6:00 PM IST']);
+    expect(initial.body.data.enabled).toBe(false);
+    expect(initial.body.data.mode).toBe('MANUAL_ONLY');
+    expect(initial.body.data.schedule).toEqual([]);
 
     const ist11am = new Date('2026-12-08T05:30:00.000Z'); // 11:00 AM IST
     const ist6pm = new Date('2026-12-08T12:30:00.000Z');  // 6:00 PM IST
@@ -218,53 +218,27 @@ describe('Turncash price check (admin)', () => {
     expect(getIstScheduledSlot(ist6pm)?.slotKey).toBe('2026-12-08-18:00');
     expect(getIstScheduledSlot(istOther)).toBeNull();
 
-    // Auto-Sync ON (1-minute live mode): detects new revision even outside 11 AM / 6 PM IST and updates prices
-    const probeSpy = jest.spyOn(turncashProbe, 'check').mockResolvedValue({ revision: 289, hash: 'h1', probeKey: '289:h1' });
-    const adminSpy = jest.spyOn(NotificationService, 'emailAdmins').mockResolvedValue(true);
-
-    const liveRun1 = await TurncashAutoSyncService.checkAndRunDueSync(istOther);
-    expect(liveRun1).toEqual({ ran: true, status: 'UPDATED', updatedCount: 3 });
-    expect(await priceOf(v6)).toBe(22500);
-    expect(await priceOf(v8)).toBe(23500);
-    expect(await priceOf(renoV)).toBe(32150);
-    expect(adminSpy).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining('Live Sync') }));
-    expect(await AuditLogModel.findOne({ action: 'TURNCASH_PRICE_UPDATE', actorType: 'SYSTEM' }).lean()).toBeTruthy();
-
-    // Next minute with identical revision/hash skips full scan completely
-    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T09:01:00.000Z'))).toEqual({
+    // Neither outside-window nor 11 AM / 6 PM IST runs automatically
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(istOther)).toEqual({
       ran: false,
-      status: 'NO_CHANGES',
-      reason: 'probe_unchanged',
+      reason: 'manual_only_disabled',
     });
-
-    // Turn Auto-Sync OFF -> skips every-minute live checks outside 11 AM / 6 PM IST
-    const offRes = await asAdmin(request(app).put('/api/v1/pricing/turncash/auto-sync').send({ enabled: false }));
-    expect(offRes.status).toBe(200);
-    expect(offRes.body.data.enabled).toBe(false);
-    expect(offRes.body.data.mode).toBe('SCHEDULED_11_18_IST');
-    probeSpy.mockResolvedValue({ revision: 290, hash: 'h2', probeKey: '290:h2' });
-
-    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T09:02:00.000Z'))).toEqual({
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(ist11am)).toEqual({
       ran: false,
-      reason: 'outside_scheduled_window',
+      reason: 'manual_only_disabled',
     });
-
-    // In OFF mode, 11:00 AM IST scheduled window STILL checks Turncash & updates changed prices automatically
-    jest.spyOn(turncashReader, 'read').mockResolvedValue(snapshot(22900, 23900));
-    const run11 = await TurncashAutoSyncService.checkAndRunDueSync(ist11am);
-    expect(run11).toEqual({ ran: true, status: 'UPDATED', updatedCount: 2 });
-    expect(await priceOf(v6)).toBe(22900);
-    expect(await priceOf(v8)).toBe(23900);
-
-    // Same 11:00 AM slot never double-runs
-    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T05:35:00.000Z'))).toEqual({
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(ist6pm)).toEqual({
       ran: false,
-      reason: 'already_ran_in_slot',
+      reason: 'manual_only_disabled',
     });
+    expect(await priceOf(v6)).toBe(25000);
+    expect(await priceOf(v8)).toBe(27000);
 
-    // At 6:00 PM IST in OFF mode, scheduled check runs again
-    const run18 = await TurncashAutoSyncService.checkAndRunDueSync(ist6pm);
-    expect(run18).toEqual({ ran: true, status: 'NO_CHANGES', updatedCount: 0 });
+    // PUT /auto-sync stays in manual-only mode
+    const toggleRes = await asAdmin(request(app).put('/api/v1/pricing/turncash/auto-sync').send({ enabled: true }));
+    expect(toggleRes.status).toBe(200);
+    expect(toggleRes.body.data.enabled).toBe(false);
+    expect(toggleRes.body.data.mode).toBe('MANUAL_ONLY');
   });
 
   test('supports Dofy and Cashify competitor scans without affecting Turncash history', async () => {
@@ -325,7 +299,8 @@ describe('Turncash price check (admin)', () => {
       .send({ source: 'CASHIFY', brandSlug: 'vivo' });
     expect(cashifyScan.status).toBe(201);
     expect(cashifyScan.body.data.source).toBe('CASHIFY');
-    expect(cashifyScan.body.data.summary.turncashHigher).toBe(2);
+    expect(cashifyScan.body.data.summary.turncashHigher).toBe(1);
+    expect(cashifyScan.body.data.summary.turncashLower).toBe(1);
 
     const dofyHistory = await request(app)
       .get('/api/v1/pricing/turncash/syncs?source=DOFY')
@@ -333,20 +308,20 @@ describe('Turncash price check (admin)', () => {
     expect(dofyHistory.status).toBe(200);
     expect(dofyHistory.body.data.every((s: any) => s.source === 'DOFY')).toBe(true);
 
-    // Cross-site LOWEST_ALL picks the lowest price per variant across Turncash, Dofy & Cashify
+    // Cross-site HIGHEST_ALL picks the highest price per variant across Turncash, Dofy & Cashify
     jest.spyOn(turncashReader, 'read').mockResolvedValue(snapshot(22500, 23000));
-    const lowestScan = await request(app)
+    const highestScan = await request(app)
       .post('/api/v1/pricing/turncash/scan')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ source: 'LOWEST_ALL', brandSlug: 'vivo' });
-    expect(lowestScan.status).toBe(201);
-    expect(lowestScan.body.data.source).toBe('LOWEST_ALL');
-    const c6 = lowestScan.body.data.changes.find((c: any) => c.variant === '6GB / 128GB');
+      .send({ source: 'HIGHEST_ALL', brandSlug: 'vivo' });
+    expect(highestScan.status).toBe(201);
+    expect(highestScan.body.data.source).toBe('HIGHEST_ALL');
+    const c6 = highestScan.body.data.changes.find((c: any) => c.variant === '6GB / 128GB');
     expect(c6.turncashSitePrice).toBe(22500);
     expect(c6.dofyPrice).toBe(21500);
     expect(c6.cashifyPrice).toBe(25500);
-    expect(c6.turncashPrice).toBe(21500);
-    expect(c6.lowestSource).toBe('DOFY');
+    expect(c6.turncashPrice).toBe(25500);
+    expect(c6.highestSource).toBe('CASHIFY');
 
     const statusRes = await request(app)
       .get('/api/v1/pricing/turncash/scan-status')
