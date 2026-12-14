@@ -36,6 +36,23 @@ const scanJobState = {
 const actor = (req) => ({ adminId: req.admin?.id, name: req.admin?.fullName });
 const priceOf = (basePrice, modifier) => Math.max(0, Math.round((Number(basePrice) || 0) + (Number(modifier) || 0)));
 const validId = (id) => typeof id === 'string' && mongoose_1.default.Types.ObjectId.isValid(id);
+const parseRamStorage = (capacity) => {
+    const parts = capacity.split('/').map((s) => s.trim()).filter(Boolean);
+    if (parts.length >= 2)
+        return { ram: parts[0], storage: parts.slice(1).join(' / ') };
+    return { storage: parts[0] || capacity.trim() };
+};
+const slugifyModel = (text) => text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+const normalizeModelKey = (brandName, modelName) => {
+    const b = brandName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    let m = modelName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (b && m.startsWith(b))
+        m = m.slice(b.length);
+    return `${b}::${m}`;
+};
 /** History list: everything but the long lists. */
 const SUMMARY_FIELDS = 'source status scannedAt scannedBy turncash.revision turncash.catalogue summary applied.at applied.by applied.count undone.at undone.by undone.restored createdAt';
 const normalizeSource = (raw) => {
@@ -156,6 +173,162 @@ class PriceSyncController {
                 })
                     .filter((c) => Boolean(c && c.ourPrice !== c.turncashPrice))
                     .sort((a, b) => a.brandName.localeCompare(b.brandName) || a.modelName.localeCompare(b.modelName) || a.ourPrice - b.ourPrice);
+                const shouldAutoAdd = options?.autoAddNew !== false && source === 'HIGHEST_ALL';
+                const autoAddedVariants = [];
+                const autoAddedModels = [];
+                // Collect & merge missing variants for existing models (pick highest price across all 3 sites)
+                const missingVariantMap = new Map();
+                const ingestMissingVariants = (items, srcLabel) => {
+                    for (const item of items || []) {
+                        if (!item.price || item.price <= 0)
+                            continue;
+                        const vKey = `${item.modelId}::${item.variant.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+                        const cur = missingVariantMap.get(vKey);
+                        if (!cur || item.price > cur.price) {
+                            missingVariantMap.set(vKey, {
+                                modelId: String(item.modelId),
+                                brandName: item.brandName,
+                                modelName: item.modelName,
+                                variant: item.variant,
+                                price: Math.round(item.price),
+                                source: srcLabel,
+                            });
+                        }
+                    }
+                };
+                ingestMissingVariants(tcMatch?.turncashOnlyVariants, 'TURNCASH');
+                ingestMissingVariants(dofyMatch?.turncashOnlyVariants, 'DOFY');
+                ingestMissingVariants(cashifyMatch?.turncashOnlyVariants, 'CASHIFY');
+                // Collect & merge missing models (pick highest price per variant across all 3 sites)
+                const missingModelMap = new Map();
+                const ingestMissingModels = (items, srcLabel) => {
+                    for (const m of items || []) {
+                        const validVars = (m.variants || []).filter((v) => v.price > 0);
+                        if (validVars.length === 0)
+                            continue;
+                        const mKey = normalizeModelKey(m.brandName, m.model);
+                        let entry = missingModelMap.get(mKey);
+                        if (!entry) {
+                            entry = { brandName: m.brandName, modelName: m.model.trim(), source: srcLabel, variants: new Map() };
+                            missingModelMap.set(mKey, entry);
+                        }
+                        for (const v of validVars) {
+                            const vKey = v.variant.toLowerCase().replace(/[^a-z0-9]/g, '');
+                            const curV = entry.variants.get(vKey);
+                            if (!curV || v.price > curV.price) {
+                                entry.variants.set(vKey, { variant: v.variant, price: Math.round(v.price), source: srcLabel });
+                            }
+                        }
+                    }
+                };
+                ingestMissingModels(tcMatch?.turncashOnlyModels, 'TURNCASH');
+                ingestMissingModels(dofyMatch?.turncashOnlyModels, 'DOFY');
+                ingestMissingModels(cashifyMatch?.turncashOnlyModels, 'CASHIFY');
+                if (shouldAutoAdd) {
+                    const modelBaseById = new Map(modelArgs.map((m) => [m._id, m.basePrice]));
+                    for (const mv of missingVariantMap.values()) {
+                        const existingVar = await StorageVariant_js_1.StorageVariantModel.findOne({ modelId: mv.modelId, capacity: mv.variant }).lean();
+                        if (existingVar)
+                            continue;
+                        const base = modelBaseById.get(mv.modelId) ?? mv.price;
+                        const { ram, storage } = parseRamStorage(mv.variant);
+                        try {
+                            const createdVar = await StorageVariant_js_1.StorageVariantModel.create({
+                                modelId: new mongoose_1.default.Types.ObjectId(mv.modelId),
+                                capacity: mv.variant,
+                                ram,
+                                storage,
+                                priceModifier: Math.round(mv.price - base),
+                                isPublished: true,
+                            });
+                            autoAddedVariants.push({
+                                modelId: new mongoose_1.default.Types.ObjectId(mv.modelId),
+                                variantId: createdVar._id,
+                                brandName: mv.brandName,
+                                modelName: mv.modelName,
+                                variant: mv.variant,
+                                price: mv.price,
+                                source: mv.source,
+                            });
+                        }
+                        catch {
+                            // Ignore duplicate capacity race conditions
+                        }
+                    }
+                    const brandByName = new Map();
+                    for (const b of brands) {
+                        brandByName.set(b.name.toLowerCase(), b);
+                        brandByName.set(b.slug.toLowerCase(), b);
+                    }
+                    const existingModelKeys = new Set(allModels.map((m) => {
+                        const bName = brands.find((b) => String(b._id) === String(m.brandId))?.name || '';
+                        return normalizeModelKey(bName, m.name);
+                    }));
+                    for (const [mKey, mm] of missingModelMap.entries()) {
+                        if (existingModelKeys.has(mKey))
+                            continue;
+                        const brandDoc = brandByName.get(mm.brandName.toLowerCase()) ||
+                            brandByName.get(slugifyModel(mm.brandName)) ||
+                            (mm.brandName.toLowerCase() === 'google' ? brandByName.get('google-pixel') : undefined);
+                        if (!brandDoc)
+                            continue;
+                        const variantsList = [...mm.variants.values()].sort((a, b) => a.price - b.price);
+                        if (variantsList.length === 0)
+                            continue;
+                        // Strip redundant brand prefix if competitor repeated it (e.g. "Apple iPhone 18" -> "iPhone 18")
+                        let cleanName = mm.modelName;
+                        if (cleanName.toLowerCase().startsWith(`${brandDoc.name.toLowerCase()} `)) {
+                            cleanName = cleanName.slice(brandDoc.name.length + 1).trim();
+                        }
+                        const baseSlug = slugifyModel(`${brandDoc.slug}-${cleanName}`) || slugifyModel(cleanName);
+                        let slug = baseSlug;
+                        let suffix = 2;
+                        while (await SmartphoneModel_js_1.SmartphoneModel.exists({ slug })) {
+                            slug = `${baseSlug}-${suffix++}`;
+                        }
+                        const basePrice = variantsList[0].price;
+                        const defaultImage = '/default-phone.svg';
+                        const createdModel = await SmartphoneModel_js_1.SmartphoneModel.create({
+                            brandId: brandDoc._id,
+                            name: cleanName,
+                            slug,
+                            releaseYear: new Date().getFullYear(),
+                            imageUrl: defaultImage,
+                            basePrice,
+                            category: 'phone',
+                            isPublished: true,
+                            isArchived: false,
+                        });
+                        existingModelKeys.add(mKey);
+                        const addedVarsForModel = [];
+                        for (const v of variantsList) {
+                            const { ram, storage } = parseRamStorage(v.variant);
+                            try {
+                                await StorageVariant_js_1.StorageVariantModel.create({
+                                    modelId: createdModel._id,
+                                    capacity: v.variant,
+                                    ram,
+                                    storage,
+                                    priceModifier: Math.round(v.price - basePrice),
+                                    isPublished: true,
+                                });
+                                addedVarsForModel.push({ variant: v.variant, price: v.price });
+                            }
+                            catch {
+                                // Ignore duplicate variant
+                            }
+                        }
+                        autoAddedModels.push({
+                            modelId: createdModel._id,
+                            brandName: brandDoc.name,
+                            modelName: cleanName,
+                            basePrice,
+                            imageUrl: defaultImage,
+                            source: variantsList[variantsList.length - 1].source,
+                            variants: addedVarsForModel,
+                        });
+                    }
+                }
                 const sync = await PriceSync_js_1.PriceSyncModel.create({
                     source,
                     status: 'SCANNED',
@@ -185,14 +358,16 @@ class PriceSyncController {
                         different: changes.length,
                         turncashHigher: changes.filter((c) => c.turncashPrice > c.ourPrice).length,
                         turncashLower: changes.filter((c) => c.turncashPrice < c.ourPrice).length,
-                        turncashOnlyModels: 0,
-                        turncashOnlyVariants: 0,
+                        turncashOnlyModels: missingModelMap.size,
+                        turncashOnlyVariants: missingVariantMap.size,
                         ourModelsNotOnTurncash: 0,
                         ourVariantsNotOnTurncash: 0,
                     },
                     changes,
                     turncashOnlyModels: [],
                     turncashOnlyVariants: [],
+                    autoAddedModels,
+                    autoAddedVariants,
                     ourModelsNotOnTurncash: [],
                     ourVariantsNotOnTurncash: [],
                     nameDifferences: [],

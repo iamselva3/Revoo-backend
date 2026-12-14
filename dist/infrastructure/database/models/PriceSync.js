@@ -87,6 +87,28 @@ const PriceSyncSchema = new mongoose_1.Schema({
     turncashOnlyVariants: [
         new mongoose_1.Schema({ modelId: mongoose_1.Schema.Types.ObjectId, brandName: String, modelName: String, variant: String, price: Number, url: String }, { _id: false }),
     ],
+    autoAddedModels: [
+        new mongoose_1.Schema({
+            modelId: mongoose_1.Schema.Types.ObjectId,
+            brandName: String,
+            modelName: String,
+            basePrice: Number,
+            imageUrl: String,
+            source: String,
+            variants: [new mongoose_1.Schema({ variant: String, price: Number }, { _id: false })],
+        }, { _id: false }),
+    ],
+    autoAddedVariants: [
+        new mongoose_1.Schema({
+            modelId: mongoose_1.Schema.Types.ObjectId,
+            variantId: mongoose_1.Schema.Types.ObjectId,
+            brandName: String,
+            modelName: String,
+            variant: String,
+            price: Number,
+            source: String,
+        }, { _id: false }),
+    ],
     ourModelsNotOnTurncash: [new mongoose_1.Schema({ modelId: mongoose_1.Schema.Types.ObjectId, brandName: String, modelName: String }, { _id: false })],
     ourVariantsNotOnTurncash: [
         new mongoose_1.Schema({ modelId: mongoose_1.Schema.Types.ObjectId, variantId: mongoose_1.Schema.Types.ObjectId, brandName: String, modelName: String, variant: String }, { _id: false }),

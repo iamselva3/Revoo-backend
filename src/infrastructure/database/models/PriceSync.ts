@@ -54,6 +54,8 @@ export interface IPriceSyncDocument extends Document {
   changes: PriceSyncChange[];
   turncashOnlyModels: Array<{ brandName: string; model: string; url?: string; variants: Array<{ variant: string; price: number }> }>;
   turncashOnlyVariants: Array<{ modelId: Types.ObjectId; brandName: string; modelName: string; variant: string; price: number; url?: string }>;
+  autoAddedModels?: Array<{ modelId: Types.ObjectId; brandName: string; modelName: string; basePrice: number; imageUrl?: string; source?: string; variants: Array<{ variant: string; price: number }> }>;
+  autoAddedVariants?: Array<{ modelId: Types.ObjectId; variantId: Types.ObjectId; brandName: string; modelName: string; variant: string; price: number; source?: string }>;
   ourModelsNotOnTurncash: Array<{ modelId: Types.ObjectId; brandName: string; modelName: string }>;
   ourVariantsNotOnTurncash: Array<{ modelId: Types.ObjectId; variantId: Types.ObjectId; brandName: string; modelName: string; variant: string }>;
   nameDifferences: Array<{ ours: string; turncash: string }>;
@@ -131,6 +133,34 @@ const PriceSyncSchema = new Schema<IPriceSyncDocument>(
     ],
     turncashOnlyVariants: [
       new Schema({ modelId: Schema.Types.ObjectId, brandName: String, modelName: String, variant: String, price: Number, url: String }, { _id: false }),
+    ],
+    autoAddedModels: [
+      new Schema(
+        {
+          modelId: Schema.Types.ObjectId,
+          brandName: String,
+          modelName: String,
+          basePrice: Number,
+          imageUrl: String,
+          source: String,
+          variants: [new Schema({ variant: String, price: Number }, { _id: false })],
+        },
+        { _id: false }
+      ),
+    ],
+    autoAddedVariants: [
+      new Schema(
+        {
+          modelId: Schema.Types.ObjectId,
+          variantId: Schema.Types.ObjectId,
+          brandName: String,
+          modelName: String,
+          variant: String,
+          price: Number,
+          source: String,
+        },
+        { _id: false }
+      ),
     ],
     ourModelsNotOnTurncash: [new Schema({ modelId: Schema.Types.ObjectId, brandName: String, modelName: String }, { _id: false })],
     ourVariantsNotOnTurncash: [

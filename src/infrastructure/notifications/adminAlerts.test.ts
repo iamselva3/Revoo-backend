@@ -96,10 +96,10 @@ describe('admin alert emails', () => {
     expect(html).toContain('&lt;img src=x&gt;');
     expect(html).toContain('line 1<br>line 2');
     expect(html).not.toContain('Phone'); // empty rows are left out
-    // Branded Genie header logo, colors & animations are rendered
+    // Clean production Genie header logo & flat corporate palette are rendered (no AI-style gradients/animations)
     expect(html).toContain('https://genietn.in/genie_emblem.png');
-    expect(html).toContain('@keyframes genieShimmer');
-    expect(html).toContain('#1A1033');
+    expect(html).not.toContain('linear-gradient');
+    expect(html).toContain('#0F172A');
   });
 
   describe('Resend delivery & notification emails', () => {

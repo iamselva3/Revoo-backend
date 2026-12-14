@@ -20,65 +20,40 @@ const PLACEHOLDER_VALUES = new Set([
 const escapeHtml = (value) => value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const presentFields = (fields) => fields.filter((f) => f.value !== undefined && f.value !== null && String(f.value).trim() !== '');
-const brandAnimationsStyle = () => `<style>
-  @keyframes genieShimmer {
-    0% { background-position: 0% 50%; }
-    100% { background-position: 200% 50%; }
-  }
-  @keyframes genieFloat {
-    0%, 100% { transform: translateY(0px); }
-    50% { transform: translateY(-2px); }
-  }
-  @keyframes genieFadeIn {
-    0% { opacity: 0.85; transform: translateY(4px); }
-    100% { opacity: 1; transform: translateY(0px); }
-  }
-  .genie-shimmer {
-    background: linear-gradient(90deg, #F59E0B, #E11D48, #7C3AED, #F59E0B);
-    background-size: 200% 100%;
-    animation: genieShimmer 4.5s linear infinite;
-  }
-  .genie-float {
-    animation: genieFloat 3.6s ease-in-out infinite;
-  }
-  .genie-card {
-    animation: genieFadeIn 0.45s ease-out;
-  }
+const emailResponsiveStyle = () => `<style>
   @media only screen and (max-width: 600px) {
-    .genie-pad { padding-left: 18px !important; padding-right: 18px !important; }
-    .genie-lbl { display: block !important; width: 100% !important; padding-bottom: 2px !important; }
-    .genie-val { display: block !important; width: 100% !important; padding-top: 0 !important; }
+    .genie-pad { padding-left: 20px !important; padding-right: 20px !important; }
+    .genie-lbl { display: block !important; width: 100% !important; padding: 10px 14px 2px !important; }
+    .genie-val { display: block !important; width: 100% !important; padding: 0 14px 10px !important; }
   }
 </style>`;
 const genieHeaderHtml = (webUrl, badgeText) => {
     const logoSrc = `${escapeHtml(webUrl)}/genie_emblem.png`;
-    return `<tr><td class="genie-shimmer" style="height:5px;background:#F59E0B;background-image:linear-gradient(90deg,#F59E0B,#E11D48,#7C3AED,#F59E0B);font-size:0;line-height:0;">&nbsp;</td></tr>
-  <tr><td style="background:#1A1033;background-image:linear-gradient(135deg,#1A1033 0%,#2A1458 60%,#140B2E 100%);padding:20px 26px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+    return `<tr><td style="height:4px;background:#F59E0B;font-size:0;line-height:0;">&nbsp;</td></tr>
+  <tr><td style="background:#0F172A;padding:18px 24px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
       <tr>
         <td valign="middle" style="padding:0;">
-          <table role="presentation" cellpadding="0" cellspacing="0">
+          <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
             <tr>
               <td valign="middle" style="padding-right:12px;">
-                <div class="genie-float" style="width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,0.08);border:1px solid rgba(251,191,36,0.35);padding:4px;text-align:center;">
-                  <img src="${logoSrc}" width="38" height="36" alt="Genie" style="display:block;border:0;outline:none;margin:1px auto 0;width:38px;height:auto;" />
-                </div>
+                <img src="${logoSrc}" width="32" height="32" alt="Genie" style="display:block;border:0;outline:none;width:32px;height:32px;object-fit:contain;" />
               </td>
               <td valign="middle">
-                <div style="font-size:21px;font-weight:800;color:#FFFFFF;letter-spacing:-0.4px;line-height:1.1;">Genie</div>
-                <div style="font-size:11px;font-weight:600;color:#FCD34D;letter-spacing:0.4px;margin-top:3px;">SELL SMART · PAID AT YOUR DOOR</div>
+                <div style="font-size:18px;font-weight:700;color:#FFFFFF;letter-spacing:-0.2px;line-height:1.2;">Genie</div>
+                <div style="font-size:11px;font-weight:500;color:#94A3B8;line-height:1.3;margin-top:2px;">Doorstep Device Buyback</div>
               </td>
             </tr>
           </table>
         </td>
-        <td align="right" valign="middle" style="padding-left:8px;">
-          <span style="display:inline-block;padding:5px 11px;border-radius:999px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.45);color:#FDE68A;font-size:10px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;white-space:nowrap;">${escapeHtml(badgeText)}</span>
+        <td align="right" valign="middle" style="padding-left:12px;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:4px;background:#1E293B;border:1px solid #334155;color:#F8FAFC;font-size:10px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;white-space:nowrap;line-height:1.4;">${escapeHtml(badgeText)}</span>
         </td>
       </tr>
     </table>
   </td></tr>`;
 };
-/** Branded Genie HTML card email with dark indigo + amber/rose/violet header, highlight card and responsive rows. */
+/** Clean, production-grade Genie transactional HTML email with crisp alignment and flat palette. */
 const adminAlertHtml = (alert) => {
     const webUrl = (index_js_1.config.adminAlerts.webUrl || 'https://genietn.in').replace(/\/+$/, '');
     const fields = presentFields(alert.fields);
@@ -86,37 +61,37 @@ const adminAlertHtml = (alert) => {
         .map((f, idx) => {
         const text = escapeHtml(String(f.value).trim()).replace(/\r?\n/g, '<br>');
         const value = f.href
-            ? `<a href="${escapeHtml(f.href)}" style="color:#E11D48;font-weight:700;text-decoration:none;">${text}</a>`
+            ? `<a href="${escapeHtml(f.href)}" style="color:#0F172A;font-weight:600;text-decoration:underline;">${text}</a>`
             : text;
         const borderBottom = idx < fields.length - 1 ? 'border-bottom:1px solid #E2E8F0;' : '';
         return `<tr>
-        <td class="genie-lbl" valign="top" width="38%" style="padding:11px 12px 11px 14px;${borderBottom}font-size:11px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:#6D28D9;">${escapeHtml(f.label)}</td>
-        <td class="genie-val" valign="top" width="62%" style="padding:11px 14px 11px 8px;${borderBottom}font-size:14px;line-height:1.5;font-weight:600;color:#0F172A;">${value}</td>
+        <td class="genie-lbl" valign="top" width="36%" style="padding:12px 14px;${borderBottom}font-size:12px;line-height:1.5;font-weight:600;color:#475569;">${escapeHtml(f.label)}</td>
+        <td class="genie-val" valign="top" width="64%" style="padding:12px 14px;${borderBottom}font-size:13.5px;line-height:1.5;font-weight:600;color:#0F172A;">${value}</td>
       </tr>`;
     })
         .join('');
     const hl = alert.highlight;
     const hasHighlight = hl && hl.value !== undefined && hl.value !== null && String(hl.value).trim() !== '';
     const highlightHtml = hasHighlight
-        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:#FFFBEB;background-image:linear-gradient(135deg,#FFFBEB 0%,#FFF1F2 100%);border:1px solid #FDE68A;border-left:4px solid #E11D48;border-radius:14px;">
+        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 20px;background:#F8FAFC;border:1px solid #E2E8F0;border-left:4px solid #0F172A;border-radius:6px;">
         <tr>
           <td valign="middle" style="padding:14px 16px;">
-            <div style="font-size:10px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;color:#9F1239;margin-bottom:3px;">${escapeHtml(hl.label)}</div>
-            <div style="font-size:18px;font-weight:800;color:#1A1033;font-family:'Courier New',monospace;letter-spacing:0.3px;">${escapeHtml(String(hl.value))}</div>
+            <div style="font-size:11px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:#64748B;line-height:1.3;margin-bottom:4px;">${escapeHtml(hl.label)}</div>
+            <div style="font-size:17px;font-weight:700;color:#0F172A;font-family:'Courier New',Courier,monospace;line-height:1.3;">${escapeHtml(String(hl.value))}</div>
           </td>
           ${hl.accentValue !== undefined && hl.accentValue !== null && String(hl.accentValue).trim() !== ''
             ? `<td align="right" valign="middle" style="padding:14px 16px;">
-                  ${hl.accentLabel ? `<div style="font-size:10px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:#92400E;margin-bottom:2px;">${escapeHtml(hl.accentLabel)}</div>` : ''}
-                  <div style="font-size:20px;font-weight:800;color:#1A1033;">${escapeHtml(String(hl.accentValue))}</div>
+                  ${hl.accentLabel ? `<div style="font-size:11px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:#64748B;line-height:1.3;margin-bottom:4px;">${escapeHtml(hl.accentLabel)}</div>` : ''}
+                  <div style="font-size:18px;font-weight:700;color:#0F172A;line-height:1.3;">${escapeHtml(String(hl.accentValue))}</div>
                 </td>`
             : ''}
         </tr>
       </table>`
         : '';
     const button = alert.link
-        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
+        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:22px 0 4px;">
         <tr><td align="left">
-          <a href="${escapeHtml(alert.link.url)}" style="display:inline-block;background:#F59E0B;background-image:linear-gradient(90deg,#F59E0B 0%,#FBBF24 100%);color:#1A1033;font-weight:800;font-size:14px;text-decoration:none;padding:13px 24px;border-radius:12px;border:1px solid #D97706;">${escapeHtml(alert.link.label)} &rarr;</a>
+          <a href="${escapeHtml(alert.link.url)}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-weight:600;font-size:13.5px;line-height:1.4;text-decoration:none;padding:11px 22px;border-radius:6px;">${escapeHtml(alert.link.label)}</a>
         </td></tr>
       </table>`
         : '';
@@ -124,28 +99,28 @@ const adminAlertHtml = (alert) => {
     const footer = escapeHtml(alert.footer?.trim() || `Sent by Genie · Support: ${index_js_1.config.email.from}`);
     const badgeText = alert.badge?.trim() || 'GENIE UPDATE';
     return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${brandAnimationsStyle()}</head>
-<body style="margin:0;padding:0;background:#F4F2FA;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${emailResponsiveStyle()}</head>
+<body style="margin:0;padding:0;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeHtml(alert.intro)}</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F2FA;padding:28px 12px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#F1F5F9;padding:28px 12px;">
     <tr><td align="center">
-      <table role="presentation" class="genie-card" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:20px;border:1px solid #E9E5F5;overflow:hidden;box-shadow:0 10px 30px rgba(26,16,51,0.08);">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;max-width:600px;background:#FFFFFF;border-radius:8px;border:1px solid #E2E8F0;overflow:hidden;">
         ${genieHeaderHtml(webUrl, badgeText)}
-        <tr><td class="genie-pad" style="padding:26px 26px 24px;">
-          <p style="margin:0 0 8px;font-size:18px;font-weight:800;color:#1A1033;letter-spacing:-0.2px;">${greeting}</p>
-          <p style="margin:0 0 20px;font-size:14.5px;line-height:1.6;color:#475569;">${escapeHtml(alert.intro)}</p>
+        <tr><td class="genie-pad" style="padding:26px 24px 24px;">
+          <p style="margin:0 0 8px;font-size:17px;font-weight:700;line-height:1.4;color:#0F172A;">${greeting}</p>
+          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">${escapeHtml(alert.intro)}</p>
           ${highlightHtml}
           ${rows
-        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;overflow:hidden;">${rows}</table>`
+        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;overflow:hidden;">${rows}</table>`
         : ''}
           ${button}
         </td></tr>
-        <tr><td style="background:#FAF9FE;border-top:1px solid #EDE9FE;padding:16px 26px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr><td style="background:#F8FAFC;border-top:1px solid #E2E8F0;padding:16px 24px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
             <tr>
-              <td style="font-size:12px;color:#64748B;line-height:1.5;">${footer}</td>
-              <td align="right" style="font-size:11px;white-space:nowrap;">
-                <a href="${escapeHtml(webUrl)}/track" style="color:#6D28D9;font-weight:700;text-decoration:none;">Track</a>
+              <td valign="middle" style="font-size:12px;color:#64748B;line-height:1.5;">${footer}</td>
+              <td align="right" valign="middle" style="font-size:12px;white-space:nowrap;line-height:1.5;">
+                <a href="${escapeHtml(webUrl)}/track" style="color:#0F172A;font-weight:600;text-decoration:none;">Track</a>
                 <span style="color:#CBD5E1;"> &middot; </span>
                 <a href="${escapeHtml(webUrl)}/privacy" style="color:#64748B;text-decoration:none;">Privacy</a>
                 <span style="color:#CBD5E1;"> &middot; </span>
@@ -330,22 +305,22 @@ class NotificationService {
         const webUrl = (index_js_1.config.adminAlerts.webUrl || 'https://genietn.in').replace(/\/+$/, '');
         const digits = escapeHtml(otp)
             .split('')
-            .map((d) => `<td style="width:44px;height:54px;border-radius:12px;background:#FFFBEB;border:1.5px solid #F59E0B;font-size:26px;font-weight:800;color:#1A1033;text-align:center;font-family:'Segoe UI',Arial,sans-serif;">${d}</td>`)
-            .join('<td style="width:8px"></td>');
+            .map((d) => `<td valign="middle" align="center" style="width:42px;height:48px;border-radius:6px;background:#F8FAFC;border:1px solid #CBD5E1;font-size:24px;font-weight:700;line-height:48px;color:#0F172A;text-align:center;font-family:'Courier New',Courier,monospace;">${d}</td>`)
+            .join('<td style="width:8px;">&nbsp;</td>');
         return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${brandAnimationsStyle()}</head>
-<body style="margin:0;padding:0;background:#F4F2FA;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F2FA;padding:28px 12px;">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${emailResponsiveStyle()}</head>
+<body style="margin:0;padding:0;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#F1F5F9;padding:28px 12px;">
     <tr><td align="center">
-      <table role="presentation" class="genie-card" width="100%" cellpadding="0" cellspacing="0" style="max-width:500px;background:#FFFFFF;border-radius:20px;border:1px solid #E9E5F5;overflow:hidden;box-shadow:0 10px 30px rgba(26,16,51,0.08);">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;max-width:520px;background:#FFFFFF;border-radius:8px;border:1px solid #E2E8F0;overflow:hidden;">
         ${genieHeaderHtml(webUrl, 'SIGN-IN CODE')}
-        <tr><td style="padding:26px 26px 8px;">
-          <p style="margin:0 0 6px;font-size:18px;font-weight:800;color:#1A1033;">Your verification code</p>
-          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#475569;">Enter this 6-digit code on Genie to continue. It expires in <strong>${expiresInMinutes} minutes</strong>.</p>
-          <table role="presentation" cellpadding="0" cellspacing="0"><tr>${digits}</tr></table>
+        <tr><td class="genie-pad" style="padding:26px 24px 8px;">
+          <p style="margin:0 0 8px;font-size:17px;font-weight:700;line-height:1.4;color:#0F172A;">Your verification code</p>
+          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">Enter this 6-digit code on Genie to continue. It expires in <strong>${expiresInMinutes} minutes</strong>.</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;"><tr>${digits}</tr></table>
         </td></tr>
-        <tr><td style="padding:22px 26px 26px;">
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.6;color:#64748B;">
+        <tr><td class="genie-pad" style="padding:20px 24px 24px;">
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;padding:12px 14px;font-size:12px;line-height:1.6;color:#64748B;">
             Never share this code with anyone, including Genie staff. If you did not try to sign in, you can safely ignore this email.
           </div>
         </td></tr>

@@ -199,16 +199,15 @@ describe('Turncash price check (admin)', () => {
     expect((await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${empty.body.data._id}/apply`)).send({ variantIds: [] })).status).toBe(400);
   });
 
-  test('auto-sync is disabled in manual-only mode (neither 1-min live nor 11 AM / 6 PM IST auto-updates)', async () => {
+  test('auto-sync ON scans all 3 sites, applies highest price, and emails admins; OFF skips auto runs', async () => {
     // Only Admin / Super Admin can read or toggle auto-sync
     expect((await request(app).get('/api/v1/pricing/turncash/auto-sync')).status).toBe(401);
     expect((await request(app).put('/api/v1/pricing/turncash/auto-sync').set('Authorization', `Bearer ${opsToken}`).send({ enabled: false })).status).toBe(403);
 
     const initial = await asAdmin(request(app).get('/api/v1/pricing/turncash/auto-sync'));
     expect(initial.status).toBe(200);
-    expect(initial.body.data.enabled).toBe(false);
-    expect(initial.body.data.mode).toBe('MANUAL_ONLY');
-    expect(initial.body.data.schedule).toEqual([]);
+    expect(initial.body.data.enabled).toBe(true);
+    expect(initial.body.data.mode).toBe('LIVE_1M');
 
     const ist11am = new Date('2026-12-08T05:30:00.000Z'); // 11:00 AM IST
     const ist6pm = new Date('2026-12-08T12:30:00.000Z');  // 6:00 PM IST
@@ -218,27 +217,54 @@ describe('Turncash price check (admin)', () => {
     expect(getIstScheduledSlot(ist6pm)?.slotKey).toBe('2026-12-08-18:00');
     expect(getIstScheduledSlot(istOther)).toBeNull();
 
-    // Neither outside-window nor 11 AM / 6 PM IST runs automatically
-    expect(await TurncashAutoSyncService.checkAndRunDueSync(istOther)).toEqual({
-      ran: false,
-      reason: 'manual_only_disabled',
+    jest.spyOn(dofyReader, 'read').mockResolvedValue({
+      fetchedAt: new Date(),
+      revision: null,
+      catalogue: 'dofy',
+      phones: [],
+      hidden: [],
+      noPrice: [],
+      brandPages: 1,
+      modelsOnPages: 0,
     });
-    expect(await TurncashAutoSyncService.checkAndRunDueSync(ist11am)).toEqual({
-      ran: false,
-      reason: 'manual_only_disabled',
+    jest.spyOn(cashifyReader, 'read').mockResolvedValue({
+      fetchedAt: new Date(),
+      revision: null,
+      catalogue: 'cashify',
+      phones: [],
+      hidden: [],
+      noPrice: [],
+      brandPages: 1,
+      modelsOnPages: 0,
     });
-    expect(await TurncashAutoSyncService.checkAndRunDueSync(ist6pm)).toEqual({
-      ran: false,
-      reason: 'manual_only_disabled',
-    });
-    expect(await priceOf(v6)).toBe(25000);
-    expect(await priceOf(v8)).toBe(27000);
+    const probeSpy = jest.spyOn(turncashProbe, 'check').mockResolvedValue({ revision: 289, hash: 'h1', probeKey: '289:h1' });
+    const adminSpy = jest.spyOn(NotificationService, 'emailAdmins').mockResolvedValue(true);
 
-    // PUT /auto-sync stays in manual-only mode
-    const toggleRes = await asAdmin(request(app).put('/api/v1/pricing/turncash/auto-sync').send({ enabled: true }));
-    expect(toggleRes.status).toBe(200);
-    expect(toggleRes.body.data.enabled).toBe(false);
-    expect(toggleRes.body.data.mode).toBe('MANUAL_ONLY');
+    const liveRun1 = await TurncashAutoSyncService.checkAndRunDueSync(istOther);
+    expect(liveRun1).toEqual({ ran: true, status: 'UPDATED', updatedCount: 3 });
+    expect(await priceOf(v6)).toBe(22500);
+    expect(await priceOf(v8)).toBe(23500);
+    expect(await priceOf(renoV)).toBe(32150);
+    expect(adminSpy).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining('Auto-Sync') }));
+
+    // Next minute with identical revision/hash (and within 60 mins) skips full scan
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T09:01:00.000Z'))).toEqual({
+      ran: false,
+      status: 'NO_CHANGES',
+      reason: 'probe_unchanged',
+    });
+
+    // Turn Auto-Sync OFF -> skips automatic runs
+    const offRes = await asAdmin(request(app).put('/api/v1/pricing/turncash/auto-sync').send({ enabled: false }));
+    expect(offRes.status).toBe(200);
+    expect(offRes.body.data.enabled).toBe(false);
+    expect(offRes.body.data.mode).toBe('MANUAL_ONLY');
+    probeSpy.mockResolvedValue({ revision: 290, hash: 'h2', probeKey: '290:h2' });
+
+    expect(await TurncashAutoSyncService.checkAndRunDueSync(new Date('2026-12-08T09:02:00.000Z'))).toEqual({
+      ran: false,
+      reason: 'manual_only_disabled',
+    });
   });
 
   test('supports Dofy and Cashify competitor scans without affecting Turncash history', async () => {
@@ -299,8 +325,8 @@ describe('Turncash price check (admin)', () => {
       .send({ source: 'CASHIFY', brandSlug: 'vivo' });
     expect(cashifyScan.status).toBe(201);
     expect(cashifyScan.body.data.source).toBe('CASHIFY');
-    expect(cashifyScan.body.data.summary.turncashHigher).toBe(1);
-    expect(cashifyScan.body.data.summary.turncashLower).toBe(1);
+    expect(cashifyScan.body.data.summary.turncashHigher).toBe(2);
+    expect(cashifyScan.body.data.summary.turncashLower).toBe(0);
 
     const dofyHistory = await request(app)
       .get('/api/v1/pricing/turncash/syncs?source=DOFY')
@@ -328,5 +354,71 @@ describe('Turncash price check (admin)', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(statusRes.status).toBe(200);
     expect(statusRes.body.data.running).toBe(false);
+
+    // Auto-add new models (with default animated phone SVG) & new variants during HIGHEST_ALL scan
+    jest.spyOn(dofyReader, 'read').mockResolvedValue({
+      fetchedAt: new Date(),
+      revision: null,
+      catalogue: 'dofy-vivo',
+      phones: [
+        {
+          brandSlug: 'vivo',
+          brandName: 'Vivo',
+          model: 'Vivo S2 FE',
+          variants: [
+            { variant: '6GB / 128GB', price: 21500 },
+            { variant: '16GB / 512GB', price: 35000 },
+          ],
+        },
+        {
+          brandSlug: 'vivo',
+          brandName: 'Vivo',
+          model: 'Vivo X200 Pro',
+          variants: [{ variant: '16GB / 512GB', price: 62000 }],
+        },
+      ],
+      hidden: [],
+      noPrice: [],
+      brandPages: 1,
+      modelsOnPages: 2,
+    });
+    jest.spyOn(cashifyReader, 'read').mockResolvedValue({
+      fetchedAt: new Date(),
+      revision: null,
+      catalogue: 'cashify-vivo',
+      phones: [
+        {
+          brandSlug: 'vivo',
+          brandName: 'Vivo',
+          model: 'Vivo X200 Pro',
+          variants: [{ variant: '16GB / 512GB', price: 64500 }],
+        },
+      ],
+      hidden: [],
+      noPrice: [],
+      brandPages: 1,
+      modelsOnPages: 1,
+    });
+    const autoAddScan = await request(app)
+      .post('/api/v1/pricing/turncash/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ source: 'HIGHEST_ALL', brandSlug: 'vivo' });
+    expect(autoAddScan.status).toBe(201);
+    expect(autoAddScan.body.data.autoAddedVariants).toEqual([
+      expect.objectContaining({ modelName: 'Vivo S2 FE', variant: '16GB / 512GB', price: 35000, source: 'DOFY' }),
+    ]);
+    expect(autoAddScan.body.data.autoAddedModels).toEqual([
+      expect.objectContaining({
+        brandName: 'Vivo',
+        modelName: 'X200 Pro',
+        basePrice: 64500,
+        imageUrl: '/default-phone.svg',
+        source: 'CASHIFY',
+      }),
+    ]);
+    const addedModel = await SmartphoneModel.findOne({ name: 'X200 Pro' }).lean();
+    expect(addedModel).toBeTruthy();
+    expect(addedModel!.imageUrl).toBe('/default-phone.svg');
+    expect(addedModel!.basePrice).toBe(64500);
   });
 });
