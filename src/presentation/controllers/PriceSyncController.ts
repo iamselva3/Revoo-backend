@@ -821,4 +821,125 @@ export class PriceSyncController {
       next(err);
     }
   }
+
+  /**
+   * GET /pricing/turncash/phone-history?search=...&brand=...&limit=100
+   * Returns per-phone price update history showing when each phone's price was updated,
+   * old -> new price, all 3 competitor prices (Turncash, Dofy, Cashify), and which app had the highest price.
+   */
+  public static async phoneHistory(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+      const brandFilter = typeof req.query.brand === 'string' ? req.query.brand.trim().toLowerCase() : '';
+      const limit = Math.min(300, Math.max(10, Number(req.query.limit) || 150));
+
+      const syncs = await PriceSyncModel.find({
+        $or: [
+          { status: { $in: ['APPLIED', 'UNDONE'] } },
+          { 'autoAddedModels.0': { $exists: true } },
+          { 'autoAddedVariants.0': { $exists: true } },
+        ],
+      })
+        .select('source status scannedAt scannedBy applied changes autoAddedModels autoAddedVariants')
+        .sort({ scannedAt: -1 })
+        .limit(80)
+        .lean();
+
+      const rows: Array<{
+        date: Date;
+        syncId: string;
+        action: 'APPLIED' | 'UNDONE' | 'AUTO_ADDED_MODEL' | 'AUTO_ADDED_VARIANT';
+        brandName: string;
+        modelName: string;
+        variant: string;
+        priceBefore: number | null;
+        priceAfter: number;
+        turncashSitePrice?: number;
+        dofyPrice?: number;
+        cashifyPrice?: number;
+        winningSource: string;
+        updatedBy: string;
+      }> = [];
+
+      for (const sync of syncs) {
+        const changeByVarId = new Map<string, any>();
+        for (const c of sync.changes || []) {
+          changeByVarId.set(String(c.variantId), c);
+        }
+
+        if (sync.applied?.models?.length) {
+          const appliedDate = sync.applied.at || sync.scannedAt;
+          const updatedBy = sync.applied.by?.name || sync.scannedBy?.name || 'Admin';
+          const action = sync.status === 'UNDONE' ? 'UNDONE' : 'APPLIED';
+
+          for (const m of sync.applied.models) {
+            for (const v of m.variants || []) {
+              const ch = changeByVarId.get(String(v.variantId));
+              rows.push({
+                date: appliedDate,
+                syncId: String(sync._id),
+                action,
+                brandName: ch?.brandName || '',
+                modelName: ch?.modelName || m.modelName,
+                variant: ch?.variant || v.capacity,
+                priceBefore: v.priceBefore,
+                priceAfter: v.priceAfter,
+                turncashSitePrice: ch?.turncashSitePrice ?? (sync.source === 'TURNCASH' ? v.priceAfter : undefined),
+                dofyPrice: ch?.dofyPrice ?? (sync.source === 'DOFY' ? v.priceAfter : undefined),
+                cashifyPrice: ch?.cashifyPrice ?? (sync.source === 'CASHIFY' ? v.priceAfter : undefined),
+                winningSource: ch?.highestSource || ch?.lowestSource || sync.source || 'TURNCASH',
+                updatedBy,
+              });
+            }
+          }
+        }
+
+        for (const av of sync.autoAddedVariants || []) {
+          rows.push({
+            date: sync.scannedAt,
+            syncId: String(sync._id),
+            action: 'AUTO_ADDED_VARIANT',
+            brandName: av.brandName || '',
+            modelName: av.modelName || '',
+            variant: av.variant || '',
+            priceBefore: null,
+            priceAfter: av.price,
+            winningSource: av.source || 'HIGHEST_ALL',
+            updatedBy: sync.scannedBy?.name || 'Auto-Sync',
+          });
+        }
+
+        for (const am of sync.autoAddedModels || []) {
+          rows.push({
+            date: sync.scannedAt,
+            syncId: String(sync._id),
+            action: 'AUTO_ADDED_MODEL',
+            brandName: am.brandName || '',
+            modelName: am.modelName || '',
+            variant: (am.variants || []).map((v) => v.variant).join(', ') || 'Base',
+            priceBefore: null,
+            priceAfter: am.basePrice,
+            winningSource: am.source || 'HIGHEST_ALL',
+            updatedBy: sync.scannedBy?.name || 'Auto-Sync',
+          });
+        }
+      }
+
+      const filtered = rows
+        .filter((r) => {
+          if (brandFilter && r.brandName.toLowerCase() !== brandFilter) return false;
+          if (search) {
+            const hay = `${r.brandName} ${r.modelName} ${r.variant} ${r.winningSource} ${r.updatedBy}`.toLowerCase();
+            if (!hay.includes(search)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        .slice(0, limit);
+
+      res.status(200).json({ success: true, data: filtered });
+    } catch (err) {
+      next(err);
+    }
+  }
 }

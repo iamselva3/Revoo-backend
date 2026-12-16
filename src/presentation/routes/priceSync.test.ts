@@ -420,5 +420,21 @@ describe('Turncash price check (admin)', () => {
     expect(addedModel).toBeTruthy();
     expect(addedModel!.imageUrl).toBe('/default-phone.svg');
     expect(addedModel!.basePrice).toBe(64500);
+
+    // Phone Price History returns applied updates and auto-added models/variants with winning source
+    const phoneHistRes = await request(app)
+      .get('/api/v1/pricing/turncash/phone-history?search=X200')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(phoneHistRes.status).toBe(200);
+    expect(phoneHistRes.body.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          modelName: 'X200 Pro',
+          action: 'AUTO_ADDED_MODEL',
+          priceAfter: 64500,
+          winningSource: 'CASHIFY',
+        }),
+      ])
+    );
   });
 });
