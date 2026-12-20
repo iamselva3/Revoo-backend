@@ -16,6 +16,7 @@ router.get('/turncash/auto-sync', ...priceAdmin, PriceSyncController.getAutoSync
 router.put('/turncash/auto-sync', ...priceAdmin, PriceSyncController.setAutoSync);
 router.get('/turncash/scan-status', ...priceAdmin, PriceSyncController.scanStatus);
 router.get('/turncash/phone-history', ...priceAdmin, PriceSyncController.phoneHistory);
+router.post('/turncash/apply-extra', ...priceAdmin, PriceSyncController.applyExtraToAll);
 router.post('/turncash/scan', ...priceAdmin, PriceSyncController.scan);
 router.get('/turncash/syncs', ...priceAdmin, PriceSyncController.list);
 router.get('/turncash/syncs/:id', ...priceAdmin, PriceSyncController.get);

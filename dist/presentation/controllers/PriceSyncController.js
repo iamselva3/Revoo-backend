@@ -856,6 +856,54 @@ class PriceSyncController {
             next(err);
         }
     }
+    /**
+     * POST /pricing/turncash/apply-extra
+     * Adds (or subtracts) a flat ₹ extraAmount across ALL active phones' basePrice so every variant shifts by that amount.
+     */
+    static async applyExtraToAll(req, res, next) {
+        try {
+            const rawExtra = req.body?.extraAmount;
+            const extraAmount = Math.round(Number(rawExtra));
+            if (!Number.isFinite(extraAmount) || extraAmount === 0 || extraAmount < -100000 || extraAmount > 100000) {
+                return next(new types_js_1.AppError('Enter a non-zero extra amount between -100000 and 100000.', 400));
+            }
+            const models = await SmartphoneModel_js_1.SmartphoneModel.find({
+                ...(0, SmartphoneModel_js_1.deviceCategoryFilter)('phone'),
+                isArchived: { $ne: true },
+            })
+                .select('_id basePrice')
+                .lean();
+            if (models.length === 0) {
+                return res.status(200).json({ success: true, message: 'No active phones found.', data: { updatedModels: 0, extraAmount } });
+            }
+            const ops = models.map((m) => ({
+                updateOne: {
+                    filter: { _id: m._id },
+                    update: { $set: { basePrice: Math.max(0, Math.round((Number(m.basePrice) || 0) + extraAmount)) } },
+                },
+            }));
+            await SmartphoneModel_js_1.SmartphoneModel.bulkWrite(ops);
+            await (0, audit_middleware_js_1.logAuditEvent)({
+                req,
+                actorType: 'ADMIN',
+                actorId: req.admin?.id,
+                actorEmail: req.admin?.email,
+                action: 'TURNCASH_EXTRA_ALL_UPDATE',
+                resourceType: 'SmartphoneModel',
+                resourceId: 'all_phones',
+                diff: { extraAmount, updatedModels: ops.length },
+            });
+            const sign = extraAmount > 0 ? `+₹${extraAmount}` : `-₹${Math.abs(extraAmount)}`;
+            res.status(200).json({
+                success: true,
+                message: `Applied ${sign} across all ${ops.length} phones.`,
+                data: { updatedModels: ops.length, extraAmount },
+            });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
 }
 exports.PriceSyncController = PriceSyncController;
 //# sourceMappingURL=PriceSyncController.js.map

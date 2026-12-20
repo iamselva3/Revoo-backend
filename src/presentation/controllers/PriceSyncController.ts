@@ -955,4 +955,57 @@ export class PriceSyncController {
       next(err);
     }
   }
+
+  /**
+   * POST /pricing/turncash/apply-extra
+   * Adds (or subtracts) a flat ₹ extraAmount across ALL active phones' basePrice so every variant shifts by that amount.
+   */
+  public static async applyExtraToAll(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const rawExtra = req.body?.extraAmount;
+      const extraAmount = Math.round(Number(rawExtra));
+      if (!Number.isFinite(extraAmount) || extraAmount === 0 || extraAmount < -100000 || extraAmount > 100000) {
+        return next(new AppError('Enter a non-zero extra amount between -100000 and 100000.', 400));
+      }
+
+      const models = await SmartphoneModel.find({
+        ...deviceCategoryFilter('phone'),
+        isArchived: { $ne: true },
+      })
+        .select('_id basePrice')
+        .lean();
+
+      if (models.length === 0) {
+        return res.status(200).json({ success: true, message: 'No active phones found.', data: { updatedModels: 0, extraAmount } });
+      }
+
+      const ops = models.map((m) => ({
+        updateOne: {
+          filter: { _id: m._id },
+          update: { $set: { basePrice: Math.max(0, Math.round((Number(m.basePrice) || 0) + extraAmount)) } },
+        },
+      }));
+      await SmartphoneModel.bulkWrite(ops);
+
+      await logAuditEvent({
+        req,
+        actorType: 'ADMIN',
+        actorId: req.admin?.id,
+        actorEmail: req.admin?.email,
+        action: 'TURNCASH_EXTRA_ALL_UPDATE',
+        resourceType: 'SmartphoneModel',
+        resourceId: 'all_phones',
+        diff: { extraAmount, updatedModels: ops.length },
+      });
+
+      const sign = extraAmount > 0 ? `+₹${extraAmount}` : `-₹${Math.abs(extraAmount)}`;
+      res.status(200).json({
+        success: true,
+        message: `Applied ${sign} across all ${ops.length} phones.`,
+        data: { updatedModels: ops.length, extraAmount },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
 }

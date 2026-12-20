@@ -453,5 +453,16 @@ describe('Turncash price check (admin)', () => {
     expect(applyExtra.status).toBe(200);
     expect(await priceOf(v6)).toBe(v6Change.turncashPrice + 200);
     await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${extraScan.body.data._id}/undo`));
+
+    // Apply extra (+200) directly across all phones via /apply-extra even when 0 scan differences exist
+    const beforeAllV6 = await priceOf(v6);
+    const applyAllRes = await request(app)
+      .post('/api/v1/pricing/turncash/apply-extra')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ extraAmount: 200 });
+    expect(applyAllRes.status).toBe(200);
+    expect(applyAllRes.body.data.extraAmount).toBe(200);
+    expect(applyAllRes.body.data.updatedModels).toBeGreaterThanOrEqual(2);
+    expect(await priceOf(v6)).toBe(beforeAllV6 + 200);
   });
 });
