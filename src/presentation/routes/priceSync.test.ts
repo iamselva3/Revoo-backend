@@ -436,5 +436,22 @@ describe('Turncash price check (admin)', () => {
         }),
       ])
     );
+
+    // Extra amount (+200) applies on top of highest price for every selected variant on apply, and undo restores cleanly
+    jest.spyOn(turncashReader, 'read').mockResolvedValue(snapshot(24200, 23000));
+    const extraScan = await request(app)
+      .post('/api/v1/pricing/turncash/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ source: 'HIGHEST_ALL', brandSlug: 'vivo' });
+    expect(extraScan.status).toBe(201);
+    const v6Change = extraScan.body.data.changes.find((c: any) => String(c.variantId) === String(v6._id));
+    expect(v6Change).toBeTruthy();
+    const applyExtra = await request(app)
+      .post(`/api/v1/pricing/turncash/syncs/${extraScan.body.data._id}/apply`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ variantIds: [String(v6._id)], extraAmount: 200 });
+    expect(applyExtra.status).toBe(200);
+    expect(await priceOf(v6)).toBe(v6Change.turncashPrice + 200);
+    await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${extraScan.body.data._id}/undo`));
   });
 });

@@ -505,7 +505,8 @@ class PriceSyncController {
         }
     }
     /** Core price-update logic shared by manual Apply and scheduled Auto-Sync. */
-    static async applyChanges(syncId, variantIds, appliedBy, req) {
+    static async applyChanges(syncId, variantIds, appliedBy, req, extraAmount = 0) {
+        const parsedExtra = Number.isFinite(Number(extraAmount)) ? Math.round(Number(extraAmount)) : 0;
         const fresh = new Date(Date.now() - exports.SCAN_VALID_MINUTES * 60_000);
         const sync = await PriceSync_js_1.PriceSyncModel.findOneAndUpdate({ _id: syncId, status: 'SCANNED', scannedAt: { $gte: fresh } }, { $set: { status: 'APPLYING' } }, { new: true });
         if (!sync) {
@@ -553,7 +554,13 @@ class PriceSyncController {
                         skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Turncash price is not valid' });
                     }
                     else {
-                        target.set(String(v._id), c.turncashPrice);
+                        const finalTarget = Math.max(0, c.turncashPrice + parsedExtra);
+                        if (finalTarget <= 0) {
+                            skipped.push({ variantId: c.variantId, modelName: c.modelName, variant: c.variant, reason: 'Resulting price is not valid' });
+                        }
+                        else {
+                            target.set(String(v._id), finalTarget);
+                        }
                     }
                 }
                 if (target.size === 0)
@@ -604,7 +611,7 @@ class PriceSyncController {
                 action: 'TURNCASH_PRICE_UPDATE',
                 resourceType: 'PriceSync',
                 resourceId: String(sync._id),
-                diff: { pricesChanged: count, skipped: skipped.length, phones: writes.length, turncashRevision: sync.turncash?.revision, mode: appliedBy.adminId ? 'manual' : 'auto' },
+                diff: { pricesChanged: count, skipped: skipped.length, phones: writes.length, extraAmount: parsedExtra, turncashRevision: sync.turncash?.revision, mode: appliedBy.adminId ? 'manual' : 'auto' },
             });
             return { sync, count };
         }
@@ -628,7 +635,12 @@ class PriceSyncController {
             if (!Array.isArray(variantIds) || variantIds.length === 0 || !variantIds.every(validId)) {
                 return next(new types_js_1.AppError('Choose at least one price to update.', 400));
             }
-            const { sync, count } = await PriceSyncController.applyChanges(id, variantIds, actor(req), req);
+            const rawExtra = req.body?.extraAmount;
+            const extraAmount = rawExtra === undefined || rawExtra === null || rawExtra === '' ? 0 : Number(rawExtra);
+            if (!Number.isFinite(extraAmount) || extraAmount < -100000 || extraAmount > 100000) {
+                return next(new types_js_1.AppError('Extra amount must be a valid number.', 400));
+            }
+            const { sync, count } = await PriceSyncController.applyChanges(id, variantIds, actor(req), req, Math.round(extraAmount));
             res.status(200).json({ success: true, message: `${count} price${count === 1 ? '' : 's'} updated.`, data: sync });
         }
         catch (err) {
