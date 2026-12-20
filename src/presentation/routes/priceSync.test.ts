@@ -454,7 +454,7 @@ describe('Turncash price check (admin)', () => {
     expect(await priceOf(v6)).toBe(v6Change.turncashPrice + 200);
     await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${extraScan.body.data._id}/undo`));
 
-    // Apply extra (+200) directly across all phones via /apply-extra even when 0 scan differences exist
+    // Apply extra (+200) directly across all phones via /apply-extra even when 0 scan differences exist, and verify persistence + undo
     const beforeAllV6 = await priceOf(v6);
     const applyAllRes = await request(app)
       .post('/api/v1/pricing/turncash/apply-extra')
@@ -462,7 +462,27 @@ describe('Turncash price check (admin)', () => {
       .send({ extraAmount: 200 });
     expect(applyAllRes.status).toBe(200);
     expect(applyAllRes.body.data.extraAmount).toBe(200);
+    expect(applyAllRes.body.data.activeExtraTotal).toBe(200);
     expect(applyAllRes.body.data.updatedModels).toBeGreaterThanOrEqual(2);
+    expect(applyAllRes.body.data.sync?.source).toBe('EXTRA_ALL');
     expect(await priceOf(v6)).toBe(beforeAllV6 + 200);
+
+    // Next HIGHEST_ALL scan keeps the +200 extra on top of competitor prices (e.g. +50 competitor increase => +250 total)
+    jest.spyOn(turncashReader, 'read').mockResolvedValue(snapshot(beforeAllV6 + 50, 23000));
+    jest.spyOn(dofyReader, 'read').mockResolvedValue({ fetchedAt: new Date(), revision: null, catalogue: 'dofy-vivo', phones: [], hidden: [], noPrice: [], brandPages: 1, modelsOnPages: 0 });
+    jest.spyOn(cashifyReader, 'read').mockResolvedValue({ fetchedAt: new Date(), revision: null, catalogue: 'cashify-vivo', phones: [], hidden: [], noPrice: [], brandPages: 1, modelsOnPages: 0 });
+    const nextScan = await request(app)
+      .post('/api/v1/pricing/turncash/scan')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ source: 'HIGHEST_ALL', brandSlug: 'vivo' });
+    expect(nextScan.status).toBe(201);
+    const nextV6 = nextScan.body.data.changes.find((c: any) => String(c.variantId) === String(v6._id));
+    expect(nextV6.turncashPrice).toBe(beforeAllV6 + 50 + 200);
+
+    const undoExtra = await asAdmin(request(app).post(`/api/v1/pricing/turncash/syncs/${applyAllRes.body.data.sync._id}/undo`));
+    expect(undoExtra.status).toBe(200);
+    expect(undoExtra.body.data.status).toBe('UNDONE');
+    expect(await priceOf(v6)).toBe(beforeAllV6);
+    expect((await TurncashAutoSyncService.getSettings()).extraAmount).toBe(0);
   });
 });

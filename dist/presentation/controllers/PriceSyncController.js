@@ -150,6 +150,7 @@ class PriceSyncController {
                 ingest(tcMatch?.pairs, 'turncashSitePrice');
                 ingest(dofyMatch?.pairs, 'dofyPrice');
                 ingest(cashifyMatch?.pairs, 'cashifyPrice');
+                const activeExtra = source === 'HIGHEST_ALL' ? (await TurncashAutoSyncService_js_1.TurncashAutoSyncService.getSettings()).extraAmount : 0;
                 const allMatched = [...byVariant.values()];
                 const changes = allMatched
                     .map((e) => {
@@ -167,7 +168,7 @@ class PriceSyncController {
                         return null;
                     return {
                         ...e,
-                        turncashPrice: best.price,
+                        turncashPrice: Math.max(0, best.price + (isHighest ? activeExtra : 0)),
                         ...(isHighest ? { highestSource: best.src } : { lowestSource: best.src }),
                     };
                 })
@@ -478,7 +479,10 @@ class PriceSyncController {
         try {
             const rawSource = typeof req.query.source === 'string' ? req.query.source.trim().toUpperCase() : '';
             const filter = {};
-            if (rawSource === 'DOFY' || rawSource === 'CASHIFY' || rawSource === 'LOWEST_ALL' || rawSource === 'HIGHEST_ALL') {
+            if (rawSource === 'HIGHEST_ALL') {
+                filter.source = { $in: ['HIGHEST_ALL', 'EXTRA_ALL'] };
+            }
+            else if (rawSource === 'DOFY' || rawSource === 'CASHIFY' || rawSource === 'LOWEST_ALL' || rawSource === 'EXTRA_ALL') {
                 filter.source = rawSource;
             }
             else if (rawSource === 'TURNCASH') {
@@ -696,6 +700,11 @@ class PriceSyncController {
                 sync.status = 'UNDONE';
                 sync.undone = { at: new Date(), by: actor(req), restored, skipped };
                 await sync.save();
+                if (sync.source === 'EXTRA_ALL' && writes.length > 0 && restored > 0) {
+                    const delta = writes[0].basePriceAfter - writes[0].basePriceBefore;
+                    if (delta !== 0)
+                        await TurncashAutoSyncService_js_1.TurncashAutoSyncService.adjustExtraAmount(-delta);
+                }
             }
             catch (undoErr) {
                 // Restore previous status so the sync does not stay permanently stuck in UNDOING
@@ -871,33 +880,118 @@ class PriceSyncController {
                 ...(0, SmartphoneModel_js_1.deviceCategoryFilter)('phone'),
                 isArchived: { $ne: true },
             })
-                .select('_id basePrice')
+                .select('_id name basePrice')
                 .lean();
             if (models.length === 0) {
                 return res.status(200).json({ success: true, message: 'No active phones found.', data: { updatedModels: 0, extraAmount } });
             }
-            const ops = models.map((m) => ({
-                updateOne: {
-                    filter: { _id: m._id },
-                    update: { $set: { basePrice: Math.max(0, Math.round((Number(m.basePrice) || 0) + extraAmount)) } },
+            const allVariants = await StorageVariant_js_1.StorageVariantModel.find({
+                modelId: { $in: models.map((m) => m._id) },
+                isPublished: true,
+            })
+                .select('_id modelId capacity priceModifier')
+                .lean();
+            const varsByModel = new Map();
+            for (const v of allVariants) {
+                const k = String(v.modelId);
+                if (!varsByModel.has(k))
+                    varsByModel.set(k, []);
+                varsByModel.get(k).push(v);
+            }
+            const writes = [];
+            const ops = [];
+            let variantCount = 0;
+            for (const m of models) {
+                const baseBefore = Number(m.basePrice) || 0;
+                const baseAfter = Math.max(0, Math.round(baseBefore + extraAmount));
+                if (baseBefore === baseAfter)
+                    continue;
+                ops.push({
+                    updateOne: {
+                        filter: { _id: m._id },
+                        update: { $set: { basePrice: baseAfter } },
+                    },
+                });
+                const mVars = varsByModel.get(String(m._id)) || [];
+                writes.push({
+                    modelId: m._id,
+                    modelName: m.name,
+                    basePriceBefore: baseBefore,
+                    basePriceAfter: baseAfter,
+                    variants: mVars.map((v) => {
+                        const mod = Number(v.priceModifier) || 0;
+                        return {
+                            variantId: v._id,
+                            capacity: v.capacity,
+                            modifierBefore: mod,
+                            modifierAfter: mod,
+                            priceBefore: Math.max(0, Math.round(baseBefore + mod)),
+                            priceAfter: Math.max(0, Math.round(baseAfter + mod)),
+                        };
+                    }),
+                });
+                variantCount += mVars.length || 1;
+            }
+            if (ops.length > 0) {
+                await SmartphoneModel_js_1.SmartphoneModel.bulkWrite(ops);
+            }
+            const activeExtraTotal = await TurncashAutoSyncService_js_1.TurncashAutoSyncService.adjustExtraAmount(extraAmount);
+            const sign = extraAmount > 0 ? `+₹${extraAmount}` : `-₹${Math.abs(extraAmount)}`;
+            const now = new Date();
+            const sync = await PriceSync_js_1.PriceSyncModel.create({
+                source: 'EXTRA_ALL',
+                status: 'APPLIED',
+                scannedAt: now,
+                scannedBy: actor(req),
+                turncash: {
+                    revision: null,
+                    catalogue: `Bulk Extra (${sign}) · All Mobiles`,
+                    brandPages: 0,
+                    modelsOnPages: ops.length,
+                    phones: ops.length,
+                    variants: variantCount,
+                    hidden: [],
+                    noPrice: [],
                 },
-            }));
-            await SmartphoneModel_js_1.SmartphoneModel.bulkWrite(ops);
+                summary: {
+                    compared: variantCount,
+                    same: 0,
+                    different: variantCount,
+                    turncashHigher: extraAmount > 0 ? variantCount : 0,
+                    turncashLower: extraAmount < 0 ? variantCount : 0,
+                    turncashOnlyModels: 0,
+                    turncashOnlyVariants: 0,
+                    ourModelsNotOnTurncash: 0,
+                    ourVariantsNotOnTurncash: 0,
+                },
+                changes: [],
+                turncashOnlyModels: [],
+                turncashOnlyVariants: [],
+                ourModelsNotOnTurncash: [],
+                ourVariantsNotOnTurncash: [],
+                nameDifferences: [],
+                applied: {
+                    at: now,
+                    by: actor(req),
+                    count: variantCount,
+                    skipped: [],
+                    models: writes,
+                },
+            });
             await (0, audit_middleware_js_1.logAuditEvent)({
                 req,
                 actorType: 'ADMIN',
                 actorId: req.admin?.id,
                 actorEmail: req.admin?.email,
                 action: 'TURNCASH_EXTRA_ALL_UPDATE',
-                resourceType: 'SmartphoneModel',
-                resourceId: 'all_phones',
-                diff: { extraAmount, updatedModels: ops.length },
+                resourceType: 'PriceSync',
+                resourceId: String(sync._id),
+                diff: { extraAmount, updatedModels: ops.length, variantCount },
             });
-            const sign = extraAmount > 0 ? `+₹${extraAmount}` : `-₹${Math.abs(extraAmount)}`;
             res.status(200).json({
                 success: true,
                 message: `Applied ${sign} across all ${ops.length} phones.`,
-                data: { updatedModels: ops.length, extraAmount },
+                data: { updatedModels: ops.length, extraAmount, activeExtraTotal, sync },
             });
         }
         catch (err) {

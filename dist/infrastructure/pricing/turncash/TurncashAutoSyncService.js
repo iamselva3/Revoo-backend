@@ -17,6 +17,7 @@ exports.turncashProbe = {
 };
 const DEFAULT_VALUE = {
     enabled: true,
+    extraAmount: 0,
     lastSlotKey: '',
     lastProbeKey: '',
     lastRunAt: null,
@@ -58,6 +59,7 @@ function toState(raw) {
         enabled,
         mode: enabled ? 'LIVE_1M' : 'MANUAL_ONLY',
         schedule: enabled ? ['Hourly + Live Revision Check (All 3)'] : [],
+        extraAmount: Number.isFinite(Number(v.extraAmount)) ? Math.round(Number(v.extraAmount)) : 0,
         lastSlotKey: typeof v.lastSlotKey === 'string' ? v.lastSlotKey : '',
         lastProbeKey: typeof v.lastProbeKey === 'string' ? v.lastProbeKey : '',
         lastRunAt: typeof v.lastRunAt === 'string' ? v.lastRunAt : null,
@@ -82,6 +84,11 @@ class TurncashAutoSyncService {
         await this.ensureDoc();
         const updated = await AppSetting_js_1.AppSettingModel.findOneAndUpdate({ key: exports.TURNCASH_AUTO_SYNC_KEY }, { $set: { 'value.enabled': Boolean(enabled), ...(adminId ? { updatedByAdminId: adminId } : {}) } }, { new: true }).lean();
         return toState(updated?.value);
+    }
+    static async adjustExtraAmount(delta) {
+        await this.ensureDoc();
+        const updated = await AppSetting_js_1.AppSettingModel.findOneAndUpdate({ key: exports.TURNCASH_AUTO_SYNC_KEY }, { $inc: { 'value.extraAmount': Math.round(delta) } }, { new: true }).lean();
+        return toState(updated?.value).extraAmount;
     }
     /**
      * Executes every minute when Auto-Sync is ON:

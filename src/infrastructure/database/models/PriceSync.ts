@@ -5,7 +5,7 @@ import mongoose, { Schema, Document, Types } from 'mongoose';
  * of our prices that differed, and (once the admin applied it) exactly which prices were changed from
  * what to what, so the update can be undone.
  */
-export type PriceSyncSource = 'TURNCASH' | 'DOFY' | 'CASHIFY' | 'LOWEST_ALL' | 'HIGHEST_ALL';
+export type PriceSyncSource = 'TURNCASH' | 'DOFY' | 'CASHIFY' | 'LOWEST_ALL' | 'HIGHEST_ALL' | 'EXTRA_ALL';
 export type PriceSyncStatus = 'SCANNED' | 'APPLYING' | 'APPLIED' | 'UNDOING' | 'UNDONE';
 
 export interface PriceSyncChange {
@@ -81,7 +81,7 @@ const ActorSchema = new Schema({ adminId: String, name: String }, { _id: false }
 
 const PriceSyncSchema = new Schema<IPriceSyncDocument>(
   {
-    source: { type: String, enum: ['TURNCASH', 'DOFY', 'CASHIFY', 'LOWEST_ALL', 'HIGHEST_ALL'], default: 'TURNCASH', index: true },
+    source: { type: String, enum: ['TURNCASH', 'DOFY', 'CASHIFY', 'LOWEST_ALL', 'HIGHEST_ALL', 'EXTRA_ALL'], default: 'TURNCASH', index: true },
     status: { type: String, enum: ['SCANNED', 'APPLYING', 'APPLIED', 'UNDOING', 'UNDONE'], default: 'SCANNED', index: true },
     scannedAt: { type: Date, required: true, index: true },
     scannedBy: ActorSchema,

@@ -18,6 +18,7 @@ export interface TurncashAutoSyncState {
   enabled: boolean;
   mode: 'MANUAL_ONLY' | 'LIVE_1M' | 'SCHEDULED_11_18_IST';
   schedule: string[];
+  extraAmount: number;
   lastSlotKey: string;
   lastProbeKey: string;
   lastRunAt: string | null;
@@ -29,6 +30,7 @@ export interface TurncashAutoSyncState {
 
 const DEFAULT_VALUE = {
   enabled: true,
+  extraAmount: 0,
   lastSlotKey: '',
   lastProbeKey: '',
   lastRunAt: null as string | null,
@@ -74,6 +76,7 @@ function toState(raw: Record<string, any> | undefined | null): TurncashAutoSyncS
     enabled,
     mode: enabled ? 'LIVE_1M' : 'MANUAL_ONLY',
     schedule: enabled ? ['Hourly + Live Revision Check (All 3)'] : [],
+    extraAmount: Number.isFinite(Number(v.extraAmount)) ? Math.round(Number(v.extraAmount)) : 0,
     lastSlotKey: typeof v.lastSlotKey === 'string' ? v.lastSlotKey : '',
     lastProbeKey: typeof v.lastProbeKey === 'string' ? v.lastProbeKey : '',
     lastRunAt: typeof v.lastRunAt === 'string' ? v.lastRunAt : null,
@@ -110,6 +113,16 @@ export class TurncashAutoSyncService {
       { new: true }
     ).lean();
     return toState(updated?.value);
+  }
+
+  public static async adjustExtraAmount(delta: number): Promise<number> {
+    await this.ensureDoc();
+    const updated = await AppSettingModel.findOneAndUpdate(
+      { key: TURNCASH_AUTO_SYNC_KEY },
+      { $inc: { 'value.extraAmount': Math.round(delta) } },
+      { new: true }
+    ).lean();
+    return toState(updated?.value).extraAmount;
   }
 
   /**
