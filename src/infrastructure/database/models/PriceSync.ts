@@ -214,4 +214,8 @@ const PriceSyncSchema = new Schema<IPriceSyncDocument>(
   { timestamps: true }
 );
 
+PriceSyncSchema.index({ 'applied.models.modelId': 1 });
+PriceSyncSchema.index({ 'autoAddedModels.modelId': 1 });
+PriceSyncSchema.index({ 'autoAddedVariants.modelId': 1 });
+
 export const PriceSyncModel = mongoose.model<IPriceSyncDocument>('PriceSync', PriceSyncSchema);

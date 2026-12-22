@@ -181,6 +181,7 @@ const BuybackRequestSchema = new mongoose_1.Schema({
     returnId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'DeviceReturn' },
 }, { timestamps: true });
 BuybackRequestSchema.index({ userId: 1, createdAt: -1 });
+BuybackRequestSchema.index({ createdAt: -1 });
 BuybackRequestSchema.index({ status: 1, createdAt: -1 });
 exports.BuybackRequestModel = mongoose_1.default.model('BuybackRequest', BuybackRequestSchema);
 //# sourceMappingURL=BuybackRequest.js.map

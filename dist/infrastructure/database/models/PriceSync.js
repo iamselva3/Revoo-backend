@@ -146,5 +146,8 @@ const PriceSyncSchema = new mongoose_1.Schema({
         default: undefined,
     },
 }, { timestamps: true });
+PriceSyncSchema.index({ 'applied.models.modelId': 1 });
+PriceSyncSchema.index({ 'autoAddedModels.modelId': 1 });
+PriceSyncSchema.index({ 'autoAddedVariants.modelId': 1 });
 exports.PriceSyncModel = mongoose_1.default.model('PriceSync', PriceSyncSchema);
 //# sourceMappingURL=PriceSync.js.map

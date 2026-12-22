@@ -250,6 +250,7 @@ const BuybackRequestSchema = new Schema<IBuybackRequestDocument>(
 );
 
 BuybackRequestSchema.index({ userId: 1, createdAt: -1 });
+BuybackRequestSchema.index({ createdAt: -1 });
 BuybackRequestSchema.index({ status: 1, createdAt: -1 });
 
 export const BuybackRequestModel = mongoose.model<IBuybackRequestDocument>('BuybackRequest', BuybackRequestSchema);

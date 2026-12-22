@@ -4,8 +4,11 @@ import { BuybackRequestModel } from '../../infrastructure/database/models/Buybac
 import { AuditLogModel } from '../../infrastructure/database/models/AuditLog.js';
 import { CustomerEnquiryModel } from '../../infrastructure/database/models/CustomerEnquiry.js';
 import { UserModel } from '../../infrastructure/database/models/User.js';
+import { PaymentModel } from '../../infrastructure/database/models/Payment.js';
+import { InvoiceModel } from '../../infrastructure/database/models/Invoice.js';
+import { ANALYTICS_TIMEZONE, analyticsPeriods, buildDashboardAnalytics, DailyAnalytics } from '../../application/dashboardAnalytics.js';
 import { escapeRegex } from '../../shared/regex.js';
-import { AppError, RequestStatus, EnquiryStatus } from '../../shared/types.js';
+import { AppError, RequestStatus, EnquiryStatus, PaymentStatus } from '../../shared/types.js';
 import { AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
 
 type AuthMethodKey = 'GOOGLE' | 'EMAIL_OTP' | 'WHATSAPP_OTP' | 'PASSWORD';
@@ -145,6 +148,38 @@ function serializeBookingSummary(b: any) {
 }
 
 export class DashboardController {
+  /** Bounded, read-only summaries. Returns both views so switching charts needs no request. */
+  public static async getAnalytics(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const now = new Date();
+      const { from } = analyticsPeriods(now);
+      const dateRange = { $gte: from, $lte: now };
+      const groupDay = (field: string) => ({ $dateToString: { format: '%Y-%m-%d', date: `$${field}`, timezone: ANALYTICS_TIMEZONE } });
+      const [requests, invoices, payments] = await Promise.all([
+        BuybackRequestModel.aggregate<DailyAnalytics>([
+          { $match: { createdAt: dateRange } },
+          { $group: { _id: groupDay('createdAt'), count: { $sum: 1 } } },
+        ]),
+        InvoiceModel.aggregate<DailyAnalytics>([
+          { $match: { orderDate: dateRange } },
+          { $group: {
+            _id: groupDay('orderDate'), count: { $sum: 1 },
+            // Invoices track ordered value, not confirmed receipts. Never infer cash received.
+            amount: { $sum: { $cond: [
+              { $in: [{ $toUpper: '$status' }, ['CANCELLED', 'CANCELED', 'REFUNDED', 'FAILED']] },
+              0, '$totalAmount',
+            ] } },
+          } },
+        ]),
+        PaymentModel.aggregate<DailyAnalytics>([
+          { $match: { status: PaymentStatus.COMPLETED, paidAt: dateRange } },
+          { $group: { _id: groupDay('paidAt'), count: { $sum: 1 }, amount: { $sum: '$amount' } } },
+        ]),
+      ]);
+      res.status(200).json({ success: true, data: buildDashboardAnalytics(now, requests, invoices, payments) });
+    } catch (err) { next(err); }
+  }
+
   public static async getOperationalStats(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
     try {
       const [

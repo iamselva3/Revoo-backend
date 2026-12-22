@@ -34,5 +34,7 @@ const PaymentSchema = new Schema<IPaymentDocument>(
   { timestamps: true }
 );
 
+PaymentSchema.index({ status: 1, paidAt: -1 });
+
 export const PaymentModel = mongoose.model<IPaymentDocument>('Payment', PaymentSchema);
 

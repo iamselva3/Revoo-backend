@@ -16,6 +16,7 @@ const turncashMatch_js_1 = require("../../infrastructure/pricing/turncash/turnca
 const TurncashAutoSyncService_js_1 = require("../../infrastructure/pricing/turncash/TurncashAutoSyncService.js");
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
+const phonePriceHistory_js_1 = require("../../application/phonePriceHistory.js");
 /** Swappable in tests (the real ones read turncash.in, dofy.in, cashify.in). */
 exports.turncashReader = { read: () => (0, turncashSource_js_1.readTurncashPrices)() };
 exports.dofyReader = { read: (brandSlug) => (0, dofySource_js_1.readDofyPrices)(brandSlug) };
@@ -62,6 +63,24 @@ const normalizeSource = (raw) => {
     return 'TURNCASH';
 };
 class PriceSyncController {
+    /** All retained changes for one stable model ID, with pagination applied after event sorting. */
+    static async phoneTimeline(req, res, next) {
+        try {
+            if (!validId(req.params.modelId))
+                return next(new types_js_1.AppError('Invalid phone ID.', 400));
+            const page = Number(req.query.page || 1);
+            const limit = Number(req.query.limit || 25);
+            if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+                return next(new types_js_1.AppError('Page must be a positive integer and limit must be between 1 and 100.', 400));
+            }
+            const [result] = await PriceSync_js_1.PriceSyncModel.aggregate((0, phonePriceHistory_js_1.phonePriceHistoryPipeline)(new mongoose_1.default.Types.ObjectId(req.params.modelId), page, limit));
+            const total = result?.total?.[0]?.count || 0;
+            res.status(200).json({ success: true, data: result?.data || [], meta: { page, limit, total, totalPages: Math.ceil(total / limit), scope: 'all-recorded-history' } });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
     /** Core competitor price scan logic shared by Turncash, Dofy, Cashify, Lowest-All-3, and scheduled auto-sync. */
     static async runScan(scannedBy, options) {
         if (scanRunning)
@@ -427,8 +446,12 @@ class PriceSyncController {
                 ourVariantsNotOnTurncash: result.ourVariantsNotOnTurncash,
                 nameDifferences: result.nameDifferences,
             });
-            // Housekeeping: scans nobody applied, after a month (they never changed anything)
-            await PriceSync_js_1.PriceSyncModel.deleteMany({ status: 'SCANNED', scannedAt: { $lt: new Date(Date.now() - KEEP_UNAPPLIED_DAYS * 86_400_000) } });
+            // Discard only scans that never changed anything. Auto-added phones/variants are history.
+            await PriceSync_js_1.PriceSyncModel.deleteMany({
+                status: 'SCANNED', scannedAt: { $lt: new Date(Date.now() - KEEP_UNAPPLIED_DAYS * 86_400_000) },
+                'autoAddedModels.0': { $exists: false }, 'autoAddedVariants.0': { $exists: false },
+                'applied.models.0': { $exists: false },
+            });
             scanJobState.lastSyncId = String(sync._id);
             return sync;
         }
@@ -800,6 +823,8 @@ class PriceSyncController {
                         for (const v of m.variants || []) {
                             const ch = changeByVarId.get(String(v.variantId));
                             rows.push({
+                                modelId: String(m.modelId),
+                                variantId: String(v.variantId),
                                 date: appliedDate,
                                 syncId: String(sync._id),
                                 action,
@@ -819,6 +844,8 @@ class PriceSyncController {
                 }
                 for (const av of sync.autoAddedVariants || []) {
                     rows.push({
+                        modelId: String(av.modelId),
+                        variantId: String(av.variantId),
                         date: sync.scannedAt,
                         syncId: String(sync._id),
                         action: 'AUTO_ADDED_VARIANT',
@@ -833,6 +860,7 @@ class PriceSyncController {
                 }
                 for (const am of sync.autoAddedModels || []) {
                     rows.push({
+                        modelId: String(am.modelId),
                         date: sync.scannedAt,
                         syncId: String(sync._id),
                         action: 'AUTO_ADDED_MODEL',

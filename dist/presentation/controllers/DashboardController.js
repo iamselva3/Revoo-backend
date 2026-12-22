@@ -9,6 +9,9 @@ const BuybackRequest_js_1 = require("../../infrastructure/database/models/Buybac
 const AuditLog_js_1 = require("../../infrastructure/database/models/AuditLog.js");
 const CustomerEnquiry_js_1 = require("../../infrastructure/database/models/CustomerEnquiry.js");
 const User_js_1 = require("../../infrastructure/database/models/User.js");
+const Payment_js_1 = require("../../infrastructure/database/models/Payment.js");
+const Invoice_js_1 = require("../../infrastructure/database/models/Invoice.js");
+const dashboardAnalytics_js_1 = require("../../application/dashboardAnalytics.js");
 const regex_js_1 = require("../../shared/regex.js");
 const types_js_1 = require("../../shared/types.js");
 function resolveAuthMethod(u) {
@@ -145,6 +148,40 @@ function serializeBookingSummary(b) {
     };
 }
 class DashboardController {
+    /** Bounded, read-only summaries. Returns both views so switching charts needs no request. */
+    static async getAnalytics(req, res, next) {
+        try {
+            const now = new Date();
+            const { from } = (0, dashboardAnalytics_js_1.analyticsPeriods)(now);
+            const dateRange = { $gte: from, $lte: now };
+            const groupDay = (field) => ({ $dateToString: { format: '%Y-%m-%d', date: `$${field}`, timezone: dashboardAnalytics_js_1.ANALYTICS_TIMEZONE } });
+            const [requests, invoices, payments] = await Promise.all([
+                BuybackRequest_js_1.BuybackRequestModel.aggregate([
+                    { $match: { createdAt: dateRange } },
+                    { $group: { _id: groupDay('createdAt'), count: { $sum: 1 } } },
+                ]),
+                Invoice_js_1.InvoiceModel.aggregate([
+                    { $match: { orderDate: dateRange } },
+                    { $group: {
+                            _id: groupDay('orderDate'), count: { $sum: 1 },
+                            // Invoices track ordered value, not confirmed receipts. Never infer cash received.
+                            amount: { $sum: { $cond: [
+                                        { $in: [{ $toUpper: '$status' }, ['CANCELLED', 'CANCELED', 'REFUNDED', 'FAILED']] },
+                                        0, '$totalAmount',
+                                    ] } },
+                        } },
+                ]),
+                Payment_js_1.PaymentModel.aggregate([
+                    { $match: { status: types_js_1.PaymentStatus.COMPLETED, paidAt: dateRange } },
+                    { $group: { _id: groupDay('paidAt'), count: { $sum: 1 }, amount: { $sum: '$amount' } } },
+                ]),
+            ]);
+            res.status(200).json({ success: true, data: (0, dashboardAnalytics_js_1.buildDashboardAnalytics)(now, requests, invoices, payments) });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
     static async getOperationalStats(req, res, next) {
         try {
             const [totalRequests, newRequests, underReview, collectionPending, devicesCollected, inspectionsPending, awaitingCustomerDecision, acceptedOffers, rejectedOffers, paymentsPending, completedTransactions, returnsPending, openEnquiries, recentRequests,] = await Promise.all([

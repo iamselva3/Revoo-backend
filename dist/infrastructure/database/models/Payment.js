@@ -49,5 +49,6 @@ const PaymentSchema = new mongoose_1.Schema({
     notes: { type: String },
     paidAt: { type: Date, default: Date.now },
 }, { timestamps: true });
+PaymentSchema.index({ status: 1, paidAt: -1 });
 exports.PaymentModel = mongoose_1.default.model('Payment', PaymentSchema);
 //# sourceMappingURL=Payment.js.map

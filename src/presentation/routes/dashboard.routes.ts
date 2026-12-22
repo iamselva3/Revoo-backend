@@ -5,6 +5,7 @@ import { authenticateAdmin } from '../middlewares/auth.middleware.js';
 const router = Router();
 
 router.get('/stats', authenticateAdmin, DashboardController.getOperationalStats);
+router.get('/analytics', authenticateAdmin, DashboardController.getAnalytics);
 router.get('/audits', authenticateAdmin, DashboardController.getAuditLogs);
 router.get('/customers', authenticateAdmin, DashboardController.getCustomerLogins);
 router.get('/customers/:id', authenticateAdmin, DashboardController.getCustomerDetail);

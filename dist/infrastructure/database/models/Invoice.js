@@ -55,5 +55,6 @@ const InvoiceSchema = new mongoose_1.Schema({
     status: { type: String, default: 'CONFIRMED' },
     orderDate: { type: Date, default: Date.now },
 }, { timestamps: true });
+InvoiceSchema.index({ orderDate: -1 });
 exports.InvoiceModel = mongoose_1.default.model('Invoice', InvoiceSchema);
 //# sourceMappingURL=Invoice.js.map

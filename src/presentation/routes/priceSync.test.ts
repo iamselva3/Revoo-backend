@@ -105,6 +105,21 @@ describe('Turncash price check (admin)', () => {
     expect(await PriceSyncModel.countDocuments()).toBe(0);
   });
 
+  test('scan housekeeping retains old records that added phones or variants', async () => {
+    const old = new Date(Date.now() - 45 * 86400_000);
+    const created = await PriceSyncModel.collection.insertMany([
+      { status: 'SCANNED', source: 'TURNCASH', scannedAt: old },
+      { status: 'SCANNED', source: 'HIGHEST_ALL', scannedAt: old, autoAddedModels: [{ modelId: s2fe._id }] },
+      { status: 'SCANNED', source: 'HIGHEST_ALL', scannedAt: old, autoAddedVariants: [{ modelId: s2fe._id, variantId: v6._id }] },
+    ] as any);
+    const scan = await asAdmin(request(app).post('/api/v1/pricing/turncash/scan'));
+    expect(scan.status).toBe(201);
+    expect(await PriceSyncModel.findById(created.insertedIds[0])).toBeNull();
+    expect(await PriceSyncModel.findById(created.insertedIds[1])).not.toBeNull();
+    expect(await PriceSyncModel.findById(created.insertedIds[2])).not.toBeNull();
+    await PriceSyncModel.deleteMany({ _id: { $in: [created.insertedIds[1], created.insertedIds[2], scan.body.data._id] } });
+  });
+
   test('scan, update the chosen prices, undo', async () => {
     // 1. Scan: lists only the prices that differ; changes nothing
     const scan = await asAdmin(request(app).post('/api/v1/pricing/turncash/scan'));
