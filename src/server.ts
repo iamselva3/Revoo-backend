@@ -7,6 +7,7 @@ import { seedGeoDataIfNeeded } from './infrastructure/database/seeds/geoSeed.js'
 import { seedBrandArrangementIfNeeded } from './infrastructure/database/seeds/brandArrangementSeed.js';
 import { seedAppleModelsArrangementIfNeeded } from './infrastructure/database/seeds/appleModelsSeed.js';
 import { runPhoneCatalogSeedIfNeeded } from './infrastructure/database/seeds/phoneCatalogSeed.js';
+import { runBikeCatalogSeedIfNeeded } from './infrastructure/database/seed/bikeSeeder.js';
 import { BuybackRequestModel } from './infrastructure/database/models/BuybackRequest.js';
 import { InvoiceModel } from './infrastructure/database/models/Invoice.js';
 import { EmployeeModel } from './infrastructure/database/models/Employee.js';
@@ -85,6 +86,7 @@ async function bootstrap() {
       console.log(`[REVOO Server] Health check: http://localhost:${config.port}/api/v1/health`);
       // Large catalogue seed runs after the server is accepting traffic (once per data version)
       void runPhoneCatalogSeedIfNeeded();
+      void runBikeCatalogSeedIfNeeded();
       // Twice-daily automatic Turncash scan & price update (11:00 AM & 6:00 PM IST)
       TurncashAutoSyncService.startScheduler();
     });
