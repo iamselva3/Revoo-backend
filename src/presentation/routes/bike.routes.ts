@@ -9,6 +9,7 @@ const bikeAdmin = [authenticateAdmin, requireAdminRoles(AdminRole.ADMIN)];
 // Public endpoints for Web App
 router.get('/brands', BikeController.getBrands);
 router.get('/brands/:brandId/models', BikeController.getModelsByBrand);
+router.get('/models/search', BikeController.searchModels);
 router.post('/inquiries', BikeController.submitEnquiry);
 
 // Admin endpoints

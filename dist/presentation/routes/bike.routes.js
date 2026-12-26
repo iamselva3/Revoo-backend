@@ -9,6 +9,7 @@ const bikeAdmin = [auth_middleware_js_1.authenticateAdmin, (0, auth_middleware_j
 // Public endpoints for Web App
 router.get('/brands', BikeController_js_1.BikeController.getBrands);
 router.get('/brands/:brandId/models', BikeController_js_1.BikeController.getModelsByBrand);
+router.get('/models/search', BikeController_js_1.BikeController.searchModels);
 router.post('/inquiries', BikeController_js_1.BikeController.submitEnquiry);
 // Admin endpoints
 router.get('/admin/inquiries', ...bikeAdmin, BikeController_js_1.BikeController.adminListInquiries);

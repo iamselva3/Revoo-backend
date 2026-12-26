@@ -53,6 +53,31 @@ class BikeController {
             next(err);
         }
     }
+    /** GET /bikes/models/search?q=... */
+    static async searchModels(req, res, next) {
+        try {
+            const q = String(req.query.q || '').trim();
+            if (q.length < 2) {
+                return res.status(200).json({ success: true, data: [] });
+            }
+            const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(escaped, 'i');
+            const matchingBrands = await BikeBrand_js_1.BikeBrandModel.find({ isActive: true, name: regex }).select('_id').lean();
+            const brandIds = matchingBrands.map((b) => b._id);
+            const models = await BikeModel_js_1.BikeModel.find({
+                isActive: true,
+                $or: [{ name: regex }, ...(brandIds.length > 0 ? [{ brandId: { $in: brandIds } }] : [])],
+            })
+                .populate('brandId', 'name slug logoUrl')
+                .sort({ displayOrder: 1, name: 1 })
+                .limit(40)
+                .lean();
+            res.status(200).json({ success: true, data: models });
+        }
+        catch (err) {
+            next(err);
+        }
+    }
     /** POST /bikes/inquiries */
     static async submitEnquiry(req, res, next) {
         try {
