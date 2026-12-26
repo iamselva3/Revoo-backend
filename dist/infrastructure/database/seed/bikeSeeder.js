@@ -519,6 +519,7 @@ async function runBikeCatalogSeedIfNeeded() {
                 await BikeModel_js_1.BikeModel.updateOne({ slug: mSlug }, {
                     $set: {
                         displayOrder: j + 1,
+                        imageUrl: `/bikes/models/${mSlug}.jpg`,
                     },
                     $setOnInsert: {
                         brandId: brand._id,

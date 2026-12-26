@@ -534,6 +534,7 @@ export async function runBikeCatalogSeedIfNeeded(): Promise<void> {
           {
             $set: {
               displayOrder: j + 1,
+              imageUrl: `/bikes/models/${mSlug}.jpg`,
             },
             $setOnInsert: {
               brandId: brand._id,
