@@ -94,6 +94,7 @@ export const authenticateAdmin = async (
     req.admin = {
       ...decoded,
       id: admin._id.toString(),
+      role: admin.role,
     };
 
     next();

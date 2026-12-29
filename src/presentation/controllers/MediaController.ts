@@ -55,6 +55,10 @@ export class MediaController {
       } catch {
         // not a web address: refused below
       }
+      const pathname = localPath || (remote && new URL(remote).pathname);
+      if (!pathname || !/^\/uploads\/(devices|brands|banners|popups|products|categories|misc)\/[a-z0-9_-]+\.[a-z0-9]+$/i.test(pathname)) {
+        return next(new AppError('Only public catalogue images can be adjusted.', 400));
+      }
       if (!remote && !localPath) return next(new AppError('Only photos stored by Genie can be adjusted.', 400));
 
       if (localPath) {

@@ -293,7 +293,7 @@ const storageSummary = (check: any): string | undefined => {
 
 const photoSummary = (photoUrls: any): string | undefined =>
   Array.isArray(photoUrls) && photoUrls.length
-    ? `${photoUrls.length} uploaded\n${photoUrls.slice(0, 5).join('\n')}`
+    ? `${photoUrls.length} uploaded`
     : undefined;
 
 /** A pickup partner's check at the door changed the price, or the pickup didn't go ahead. */

@@ -763,7 +763,23 @@ describe('REVOO Backend Integration Tests', () => {
         .send(webBooking({ pickupAddress: { fullName: 'Delete Me', phone: '9845099887', addressLine1: '10 Main Rd', city: 'Chennai', state: 'Tamil Nadu', pincode: '600040' } }));
       expect(bookingRes.status).toBe(201);
       const reqId = bookingRes.body.data._id;
+      const image = await request(app).post('/api/v1/requests/upload')
+        .set('Authorization', `Bearer ${token}`).attach('image', Buffer.from('synthetic photo'), 'test.png');
+      expect(image.status).toBe(201);
+      const imageUrl = image.body.data.imageUrl;
+      expect((await request(app).get(imageUrl).set('Authorization', `Bearer ${token}`)).status).toBe(200);
+      const { BuybackRequestModel } = await import('../../infrastructure/database/models/BuybackRequest.js');
+      await BuybackRequestModel.updateOne({ _id: reqId }, { $set: {
+        'deviceDetails.imeiOrSerial': 'synthetic-serial', 'payoutDetails.method': 'UPI',
+        'payoutDetails.upiId': 'synthetic@upi', 'declaredCondition.additionalNotes': 'sensitive note',
+        photoUrls: ['/uploads/requests/synthetic-legacy.png'],
+      } });
 
+      const custody = await request(app).post('/api/v1/requests').set('Authorization', `Bearer ${token}`)
+        .send(webBooking({ pickupAddress: { fullName: 'Delete Me', phone: '9845099887', addressLine1: '11 Main Rd', city: 'Chennai', state: 'Tamil Nadu', pincode: '600040' } }));
+      expect(custody.status).toBe(201);
+      const custodyId = custody.body.data._id;
+      await BuybackRequestModel.updateOne({ _id: custodyId }, { $set: { status: 'RETURN_INITIATED' } });
       const delRes = await request(app)
         .delete('/api/v1/auth/customer/account')
         .set('Authorization', `Bearer ${token}`);
@@ -771,7 +787,6 @@ describe('REVOO Backend Integration Tests', () => {
       expect(delRes.body.success).toBe(true);
 
       const { UserModel } = await import('../../infrastructure/database/models/User.js');
-      const { BuybackRequestModel } = await import('../../infrastructure/database/models/BuybackRequest.js');
       const deletedUser = await UserModel.findById(userId);
       expect(deletedUser).toBeNull();
 
@@ -779,6 +794,25 @@ describe('REVOO Backend Integration Tests', () => {
       expect(updatedReq?.status).toBe('CANCELLED');
       expect(updatedReq?.customerDetails.fullName).toBe('Deleted User');
       expect(updatedReq?.customerDetails.phone).toBe('DELETED');
+      expect(updatedReq?.pickupAddress.street).toBe('Deleted');
+      expect(updatedReq?.payoutDetails?.upiId).toBeUndefined();
+      expect(updatedReq?.deviceDetails.imeiOrSerial).toBeUndefined();
+      expect(updatedReq?.userId).toBeUndefined();
+      expect(updatedReq?.photoUrls).toEqual([]);
+      const { StorageService } = await import('../../infrastructure/storage/StorageService.js');
+      await expect(StorageService.readEvidence('requests', imageUrl.split('/').pop(), false)).rejects.toMatchObject({ code: 'ENOENT' });
+      const { AccountRetentionTaskModel } = await import('../../infrastructure/database/models/AccountRetentionTask.js');
+      expect(await AccountRetentionTaskModel.findById('media:' + reqId).lean()).toMatchObject({
+        reason: 'EVIDENCE', evidence: ['/uploads/requests/synthetic-legacy.png'],
+      });
+      expect((await BuybackRequestModel.findById(custodyId))?.pickupAddress.street).toBe('11 Main Rd');
+      expect(await AccountRetentionTaskModel.findById('booking:' + custodyId).lean()).toMatchObject({ reason: 'FULFILLMENT' });
+      await BuybackRequestModel.updateOne({ _id: custodyId }, { $set: { status: 'RETURNED' } });
+      const { finalizeClosedAccountBookings } = await import('../../infrastructure/security/eraseCustomerAccount.js');
+      expect(await finalizeClosedAccountBookings(false)).toMatchObject({ eligible: 1, applied: false });
+      expect(await finalizeClosedAccountBookings(true)).toMatchObject({ eligible: 1, applied: true });
+      expect((await BuybackRequestModel.findById(custodyId))?.pickupAddress.street).toBe('Deleted');
+      expect(await AccountRetentionTaskModel.findById('booking:' + custodyId)).toBeNull();
     });
   });
 

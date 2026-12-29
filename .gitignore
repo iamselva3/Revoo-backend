@@ -8,6 +8,7 @@ node_modules/
 
 # File uploads & storage (preserve official brand & device media)
 uploads/*
+uploads-private/
 !uploads/brands/
 !uploads/devices/
 !uploads/revoo-logo.png

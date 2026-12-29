@@ -3,6 +3,9 @@ import mongoose, { Schema, Document, Types } from 'mongoose';
 export interface IPricingRuleDocument extends Document {
   modelId: Types.ObjectId;
   variantId?: Types.ObjectId;
+  storageVariantId?: Types.ObjectId;
+  minScrapPrice?: number;
+  customDeductions?: Record<string, number>;
   basePrice: number;
   storagePriceAdjustment: number;
   deductions: {

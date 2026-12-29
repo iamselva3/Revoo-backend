@@ -5,6 +5,7 @@ import { BuybackRequestModel } from '../../infrastructure/database/models/Buybac
 import { StorageVariantModel } from '../../infrastructure/database/models/StorageVariant.js';
 import { SmartphoneModel } from '../../infrastructure/database/models/SmartphoneModel.js';
 import { DoorstepCheckModel, DoorstepOutcome } from '../../infrastructure/database/models/DoorstepCheck.js';
+import { bookingPhotos } from '../../infrastructure/database/models/DeviceImage.js';
 import { DoorstepPricing } from '../../infrastructure/pricing/DoorstepPricing.js';
 import { TokenService, PARTNER_SESSION_HOURS } from '../../infrastructure/security/tokenService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
@@ -27,7 +28,7 @@ const MAX_WRONG_PINS = 5;
 const LOCK_MINUTES = 15;
 const PIN_PATTERN = /^\d{6}$/;
 /** A finished or cancelled request can be opened but not checked again. */
-const CLOSED_STATUSES: string[] = [RequestStatus.CANCELLED, RequestStatus.RETURNED, RequestStatus.PAYMENT_COMPLETED];
+const CLOSED_STATUSES: RequestStatus[] = [RequestStatus.CANCELLED, RequestStatus.RETURNED, RequestStatus.PAYMENT_COMPLETED];
 const NOT_BUYABLE_REASONS = [
   'Phone locked (iCloud / Google account / screen lock)',
   'Different model from the booking',
@@ -139,12 +140,6 @@ const requestView = async (r: any) => {
     })),
   };
 };
-
-const cleanPhotoUrls = (raw: unknown): string[] =>
-  (Array.isArray(raw) ? raw : [])
-    .map((u) => String(u || '').trim())
-    .filter((u) => /^https?:\/\/\S+$/i.test(u) && u.length <= 500)
-    .slice(0, 8);
 
 export class PartnerController {
   /** POST /partner/login: phone number (or employee code) and the 6-digit PIN the admin set. */
@@ -328,7 +323,7 @@ export class PartnerController {
         outcome,
         notBuyableReason: outcome === 'NOT_BUYABLE' ? notBuyableReason : undefined,
         imei: imei || undefined,
-        photoUrls: cleanPhotoUrls(body.photoUrls),
+        photoUrls: await bookingPhotos(body.photoUrls, req.partner!.id, 'INSPECTOR'),
         notes,
       });
 

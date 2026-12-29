@@ -19,7 +19,7 @@ export const normalizeDeviceCategory = (value: unknown): DeviceCategory | undefi
 
 /** Mongo filter for one category (models saved before categories existed count as phones). */
 export const deviceCategoryFilter = (category: DeviceCategory) =>
-  category === 'phone' ? { category: { $in: ['phone', null] } } : { category };
+  category === 'phone' ? { category: { $in: ['phone' as const, null] } } : { category };
 
 export interface ISmartphoneModelDocument extends Document {
   brandId: Types.ObjectId;

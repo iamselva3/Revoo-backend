@@ -12,7 +12,10 @@ import partnerRoutes from './partner.routes.js';
 import vendorRoutes from './vendor.routes.js';
 import bikeRoutes from './bike.routes.js';
 
+import evidenceRoutes from './evidence.routes.js';
+
 const router = Router();
+router.use('/evidence', evidenceRoutes);
 
 router.use('/auth', authRoutes);
 router.use('/catalogue', catalogueRoutes);

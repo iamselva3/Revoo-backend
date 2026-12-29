@@ -440,7 +440,7 @@ describe('admin alert emails', () => {
       expect(field(alert, 'Partner entered condition')?.value).toContain('Touch glass: Cracked or broken glass');
       expect(field(alert, 'Partner entered condition')?.value).toContain('Battery health < 83%');
       expect(field(alert, 'Checked price breakdown')?.value).toContain('Touch glass (Cracked or broken): −₹19,600');
-      expect(field(alert, 'Photos')?.value).toContain('https://cdn.genie.test/doorstep/1.jpg');
+      expect(field(alert, 'Photos')?.value).toBe('1 uploaded');
     });
 
     test('generates valid buyback invoice PDF and forwards attachments through email transport', async () => {

@@ -61,7 +61,14 @@ if (config.nodeEnv !== 'test') {
 
 // Serve uploaded static files
 const uploadBasePath = path.resolve(process.cwd(), config.storage.uploadDir);
-app.use('/uploads', express.static(uploadBasePath));
+// Mount public collections separately so private and legacy evidence cannot be reached via static serving.
+for (const folder of ['devices', 'brands', 'banners', 'popups', 'products', 'categories', 'misc']) {
+  app.use('/uploads/' + folder, express.static(path.join(uploadBasePath, folder)));
+}
+app.get('/uploads/:name', (req, res, next) => {
+  if (!/^[a-z0-9_-]+\.(png|jpg|jpeg|webp|svg|gif)$/i.test(req.params.name)) return next();
+  res.sendFile(req.params.name, { root: uploadBasePath }, err => { if (err) next(err); });
+});
 
 // Mount REST API (both /api/v1 and root / for seamless compatibility)
 app.use('/api/v1', routes);

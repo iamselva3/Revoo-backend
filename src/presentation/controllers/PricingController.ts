@@ -40,7 +40,7 @@ const withOptionDefaults = (saved: any) => {
  * The model-wide rule the price engine uses: the newest one without a variant (older rules mark their
  * variant as storageVariantId).
  */
-const findModelRule = (modelId: unknown) =>
+const findModelRule = (modelId: string | mongoose.Types.ObjectId) =>
   PricingRuleModel.findOne({ modelId, isActive: true, variantId: null, storageVariantId: null }).sort({ version: -1, updatedAt: -1 });
 
 export class PricingController {
@@ -48,6 +48,7 @@ export class PricingController {
     try {
       const { modelId } = req.params;
       const { variantId } = req.query;
+      if (variantId !== undefined && typeof variantId !== 'string') return next(new AppError('Invalid variant ID.', 400));
 
       let rule = variantId
         ? await PricingRuleModel.findOne({ modelId, variantId, isActive: true }).sort({ version: -1 })

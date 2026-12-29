@@ -26,6 +26,7 @@ export const config = {
       // Keys are secrets: set them in the environment only (never commit them).
       accountId: process.env.R2_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID || '',
       bucketName: process.env.R2_BUCKET_NAME || 'genie',
+      privateBucket: process.env.R2_PRIVATE_BUCKET_NAME || '',
       accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
       secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
       // Public address of the bucket (custom domain connected in Cloudflare R2)

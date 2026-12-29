@@ -347,11 +347,19 @@ describe('Pickup partner app', () => {
 
     test('saving a lower price: moves booking to RECEIVED_BY_PARTNER on AGREED while keeping the original quote intact', async () => {
       const before = await BuybackRequestModel.findById(requestId).lean();
+      const upload = await asPartner(request(app).post('/api/v1/requests/upload'))
+        .attach('image', Buffer.from('synthetic test image'), 'check.png');
+      expect(upload.status).toBe(201);
+      const photo = upload.body.data.imageUrl;
+      expect((await request(app).get(photo)).status).toBe(401);
+      expect((await asPartner(request(app).get(photo))).status).toBe(200);
+      expect((await request(app).get(photo).set('Authorization', `Bearer ${customerToken}`)).status).toBe(404);
+      expect((await request(app).get(photo).set('Authorization', `Bearer ${adminToken}`)).status).toBe(200);
       const res = await asPartner(request(app).post(`/api/v1/partner/requests/${requestNumber}/checks`)).send({
         condition: { ...customerAnswers, touchGlassCondition: 'CRACKED_GLASS' },
         outcome: 'AGREED',
         imei: '35 209 876 543 210 9',
-        photoUrls: ['https://cdn.genie.test/uploads/requests/a.webp', 'javascript:alert(1)'],
+        photoUrls: [photo],
         notes: 'Crack on the top left corner',
       });
       expect(res.status).toBe(201);
@@ -360,7 +368,7 @@ describe('Pickup partner app', () => {
       expect(check.partnerCode).toBe('GP-101');
       expect(check.difference).toBeLessThan(0);
       expect(check.imei).toBe('352098765432109');
-      expect(check.photoUrls).toEqual(['https://cdn.genie.test/uploads/requests/a.webp']);
+      expect(check.photoUrls).toEqual([photo]);
 
       const after = await BuybackRequestModel.findById(requestId).lean();
       expect(after!.status).toBe(RequestStatus.RECEIVED_BY_PARTNER);
@@ -758,7 +766,11 @@ describe('Pickup partner app', () => {
       expect(trackRes.body.data.requestNumber).toBe(guestReqNum);
       expect(trackRes.body.data.customer).toBeUndefined();
       expect(trackRes.body.data.customerDetails).toBeUndefined();
-      expect(trackRes.body.data.pickupAddress).toEqual({ city: 'Chennai', state: 'Tamil Nadu', pincode: '600040' });
+      expect(Object.keys(trackRes.body.data).sort()).toEqual([
+        'createdAt', 'device', 'preferredTimeWindow', 'publicTracking', 'requestNumber',
+        'scheduledPickupDate', 'status', 'timeline',
+      ].filter(key => !['scheduledPickupDate', 'preferredTimeWindow'].includes(key) || key in trackRes.body.data).sort());
+      for (const entry of trackRes.body.data.timeline) expect(Object.keys(entry).sort()).toEqual(['status', 'timestamp']);
     });
 
     test('switching access off signs the partner out at once', async () => {

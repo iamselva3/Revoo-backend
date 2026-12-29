@@ -1,6 +1,5 @@
-import { Request, Response, NextFunction } from 'express';
+import { Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
-import crypto from 'crypto';
 import { BuybackRequestModel } from '../../infrastructure/database/models/BuybackRequest.js';
 import { SmartphoneModel } from '../../infrastructure/database/models/SmartphoneModel.js';
 import { StorageVariantModel } from '../../infrastructure/database/models/StorageVariant.js';
@@ -29,9 +28,9 @@ import {
 import { DoorstepCheckModel } from '../../infrastructure/database/models/DoorstepCheck.js';
 import { AppError, RequestStatus, FinalOfferStatus, PaymentMethod, PaymentStatus, ReturnStatus } from '../../shared/types.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
-import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
+import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest, AuthenticatedPartnerRequest } from '../middlewares/auth.middleware.js';
 import { StorageService } from '../../infrastructure/storage/StorageService.js';
-import { DeviceImageModel } from '../../infrastructure/database/models/DeviceImage.js';
+import { DeviceImageModel, bookingPhotos } from '../../infrastructure/database/models/DeviceImage.js';
 import { UserModel } from '../../infrastructure/database/models/User.js';
 import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
 import { createWithUniqueSequence } from '../../infrastructure/database/sequence.js';
@@ -184,7 +183,7 @@ export class BuybackRequestController {
       if (!pickupAddress?.street || !pickupAddress.city || !pickupAddress.state || !/^\d{6}$/.test(pickupAddress.pincode)) {
         return next(new AppError('Please enter your full pickup address with a valid 6-digit pincode.', 400));
       }
-      const photoUrls = rawBody.photoUrls;
+      const photoUrls = await bookingPhotos(rawBody.photoUrls, userId, 'CUSTOMER');
 
       // Resolve the exact catalogue device and its admin-configured price. Never fall back to an
       // unrelated model: booking the wrong device would quote the customer the wrong price.
@@ -506,24 +505,21 @@ export class BuybackRequestController {
       }
       const candidates = [normalized, normalized.replace(/^GENIE-/i, 'REV-')];
       const request = await BuybackRequestModel.findOne({ requestNumber: { $in: candidates } })
-        .populate('deviceDetails.modelId', 'imageUrl slug')
+        .select('requestNumber status createdAt scheduledPickupDate preferredTimeWindow deviceDetails.modelName deviceDetails.storageCapacity timeline.status timeline.timestamp')
         .lean();
+      if (!request) return next(new AppError('Booking not found. Please check your booking number.', 404));
 
-      if (!request) {
-        return next(new AppError('Booking not found. Please check your booking number.', 404));
-      }
-
-      const view = toCustomerRequestView(request);
-      const { customer: _c, customerDetails: _cd, pickupAddress: _pa, payoutDetails: _pd, userId: _uid, ...safeView } = view;
-      res.status(200).json({
+      res.set('Cache-Control', 'no-store').json({
         success: true,
         data: {
-          ...safeView,
-          pickupAddress: {
-            city: (request as any).pickupAddress?.city,
-            state: (request as any).pickupAddress?.state,
-            pincode: (request as any).pickupAddress?.pincode,
-          },
+          publicTracking: true,
+          requestNumber: normalized.replace(/^REV-/i, 'GENIE-'),
+          status: request.status,
+          createdAt: request.createdAt,
+          scheduledPickupDate: request.scheduledPickupDate,
+          preferredTimeWindow: request.preferredTimeWindow,
+          device: { modelName: request.deviceDetails?.modelName, variant: request.deviceDetails?.storageCapacity },
+          timeline: request.timeline?.map(({ status, timestamp }) => ({ status, timestamp })),
         },
       });
     } catch (err) {
@@ -645,24 +641,23 @@ export class BuybackRequestController {
     }
   }
 
-  public static async uploadDeviceImage(req: Request, res: Response, next: NextFunction) {
+  public static async uploadDeviceImage(req: AuthenticatedCustomerRequest & AuthenticatedPartnerRequest, res: Response, next: NextFunction) {
     try {
       if (!req.file) {
         return next(new AppError('No file uploaded or file rejected by validator.', 400));
       }
 
-      // Random name: customer photos must not be guessable from their URL
       const { url: fileUrl } = await StorageService.saveImage(
         req.file.buffer,
         req.file.mimetype,
-        'requests',
-        crypto.randomBytes(8).toString('hex')
+        'requests'
       );
 
       const deviceImage = await DeviceImageModel.create({
         imageUrl: fileUrl,
         imageType: req.body.imageType || 'CUSTOMER_FRONT',
-        uploadedByRole: 'CUSTOMER',
+        uploadedByRole: req.partner ? 'INSPECTOR' : 'CUSTOMER',
+        uploadedById: req.partner?.id || req.user?.id,
         fileSizeBytes: req.file.size,
         mimeType: req.file.mimetype,
       });
@@ -1064,6 +1059,9 @@ export class BuybackRequestController {
     try {
       const { id } = req.params;
       const { amount, paymentMethod, paymentReference, paymentProofUrl, notes } = req.body || {};
+      if (paymentProofUrl && (typeof paymentProofUrl !== 'string' || !/^\/api\/v1\/evidence\/payments\/[a-f0-9-]{36}\.(jpg|png|avif|gif|webp)$/.test(paymentProofUrl))) {
+        return next(new AppError('Upload a private payment proof before recording payment.', 400));
+      }
 
       const request = await BuybackRequestModel.findById(id);
       if (!request) return next(new AppError('Request not found', 404));

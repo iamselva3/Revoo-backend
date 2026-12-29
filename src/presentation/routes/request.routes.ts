@@ -5,10 +5,12 @@ import { upload, persistBodyImages } from '../../infrastructure/storage/StorageS
 import { uploadLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { AdminRole } from '../../shared/types.js';
 
+import { identifyEvidenceActor } from './evidence.routes.js';
+
 const router = Router();
 
 // File upload (rate-limited to prevent unauthenticated storage abuse)
-router.post('/upload', uploadLimiter, upload.single('image'), BuybackRequestController.uploadDeviceImage);
+router.post('/upload', uploadLimiter, identifyEvidenceActor, upload.single('image'), BuybackRequestController.uploadDeviceImage);
 
 // Customer endpoints (submit allows both logged-in customers and guest bookings; track supports public booking-code lookup)
 router.post('/', optionalAuthenticateCustomer, BuybackRequestController.submitRequest);
