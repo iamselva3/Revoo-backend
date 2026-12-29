@@ -15,6 +15,8 @@ const OtpRecord_js_1 = require("../../infrastructure/database/models/OtpRecord.j
 const EmailOtpLimit_js_1 = require("../../infrastructure/database/models/EmailOtpLimit.js");
 const BuybackRequest_js_1 = require("../../infrastructure/database/models/BuybackRequest.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
+const eraseCustomerAccount_js_1 = require("../../infrastructure/security/eraseCustomerAccount.js");
+const playReviewer_js_1 = require("../../infrastructure/security/playReviewer.js");
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const index_js_1 = require("../../config/index.js");
@@ -54,6 +56,22 @@ class AuthController {
                 normalizedDest = rawDest.toLowerCase().trim();
                 if (!EMAIL_PATTERN.test(normalizedDest)) {
                     return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+                if ((0, playReviewer_js_1.isPlayReviewerEmail)(normalizedDest)) {
+                    const reviewerLimit = await EmailOtpLimit_js_1.EmailOtpLimitModel.findOne({ email: `reviewer:${normalizedDest}` });
+                    if (reviewerLimit?.lockedUntil && reviewerLimit.lockedUntil > now) {
+                        return next(new types_js_1.AppError('Too many failed reviewer verification attempts. Please try again later.', 429));
+                    }
+                    return res.status(200).json({
+                        success: true,
+                        message: 'Verification code ready. Please enter your reviewer access code.',
+                        data: {
+                            destination: normalizedDest,
+                            channel,
+                            resendCooldownSeconds: 0,
+                            expiresInSeconds: 300,
+                        },
+                    });
                 }
                 // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
                 emailLimitDoc = await EmailOtpLimit_js_1.EmailOtpLimitModel.findOne({ email: normalizedDest });
@@ -165,6 +183,52 @@ class AuthController {
                 normalizedDest = rawDest.toLowerCase().trim();
                 if (!EMAIL_PATTERN.test(normalizedDest)) {
                     return next(new types_js_1.AppError('Please enter a valid email address.', 400));
+                }
+                if ((0, playReviewer_js_1.isPlayReviewerEmail)(normalizedDest)) {
+                    const check = await (0, playReviewer_js_1.verifyPlayReviewerCode)(normalizedDest, otp);
+                    if (!check.ok) {
+                        if (check.locked) {
+                            return next(new types_js_1.AppError('Too many failed reviewer verification attempts. Please try again later.', 429));
+                        }
+                        return next(new types_js_1.AppError(`Incorrect verification code. ${check.remainingAttempts ?? 0} attempts remaining.`, 400));
+                    }
+                    let user = await User_js_1.UserModel.findOne({ email: normalizedDest });
+                    if (!user) {
+                        user = await User_js_1.UserModel.create({
+                            email: normalizedDest,
+                            fullName: 'Google Play Reviewer',
+                            authProvider: 'email_otp',
+                            isVerified: true,
+                            status: types_js_1.UserStatus.ACTIVE,
+                        });
+                    }
+                    else {
+                        if (user.status !== types_js_1.UserStatus.ACTIVE) {
+                            return next(new types_js_1.AppError('Your account has been deactivated. Please contact support.', 403));
+                        }
+                        user.isVerified = true;
+                        await user.save();
+                    }
+                    await (0, playReviewer_js_1.ensureReviewerDemoData)(user);
+                    const tokenPair = await CustomerSessionService_js_1.CustomerSessionService.issue(user, req.get('user-agent'), 'EMAIL_OTP');
+                    return res.status(200).json({
+                        success: true,
+                        message: 'Authentication successful.',
+                        data: {
+                            user: {
+                                id: user._id,
+                                fullName: user.fullName,
+                                phone: user.phone,
+                                email: user.email,
+                                isVerified: user.isVerified,
+                                address: user.address,
+                            },
+                            tokens: {
+                                accessToken: tokenPair.accessToken,
+                                refreshToken: tokenPair.refreshToken,
+                            },
+                        },
+                    });
                 }
                 // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
                 emailLimitDoc = await EmailOtpLimit_js_1.EmailOtpLimitModel.findOne({ email: normalizedDest });
@@ -703,58 +767,10 @@ class AuthController {
             const user = await User_js_1.UserModel.findById(userId);
             if (!user)
                 return next(new types_js_1.AppError('User not found', 404));
-            const destinations = [];
-            if (user.email)
-                destinations.push(user.email.toLowerCase().trim());
-            if (user.phone)
-                destinations.push(...(0, contact_js_1.phoneLookupCandidates)(user.phone));
-            await Promise.all([
-                destinations.length > 0 ? OtpRecord_js_1.OtpRecordModel.deleteMany({ destination: { $in: destinations } }) : Promise.resolve(),
-                BuybackRequest_js_1.BuybackRequestModel.updateMany({
-                    userId: user._id,
-                    status: {
-                        $in: [
-                            types_js_1.RequestStatus.SUBMITTED,
-                            types_js_1.RequestStatus.UNDER_REVIEW,
-                            types_js_1.RequestStatus.COLLECTION_SCHEDULED,
-                            types_js_1.RequestStatus.ASSIGNED_FOR_COLLECTION,
-                        ],
-                    },
-                }, {
-                    $set: { status: types_js_1.RequestStatus.CANCELLED },
-                    $push: {
-                        timeline: {
-                            status: types_js_1.RequestStatus.CANCELLED,
-                            timestamp: new Date(),
-                            note: 'Pickup cancelled because customer deleted their Genie account.',
-                            updatedBy: 'Customer',
-                        },
-                    },
-                }),
-                BuybackRequest_js_1.BuybackRequestModel.updateMany({ userId: user._id }, {
-                    $set: {
-                        'customerDetails.fullName': 'Deleted User',
-                        'customerDetails.phone': 'DELETED',
-                    },
-                    $unset: {
-                        'customerDetails.email': 1,
-                        'customerDetails.alternatePhone': 1,
-                    },
-                }),
-                (0, audit_middleware_js_1.logAuditEvent)({
-                    req,
-                    actorType: 'CUSTOMER',
-                    actorId: user._id.toString(),
-                    actorEmail: user.email,
-                    action: 'DELETE_CUSTOMER_ACCOUNT',
-                    resourceType: 'User',
-                    resourceId: user._id.toString(),
-                }),
-            ]);
-            await User_js_1.UserModel.findByIdAndDelete(user._id);
+            await (0, eraseCustomerAccount_js_1.eraseCustomerAccount)(user);
             res.status(200).json({
                 success: true,
-                message: 'Your account and personal details have been deleted.',
+                message: 'Your account has been deleted. Limited records may be retained for fulfillment or legal obligations.',
             });
         }
         catch (err) {
@@ -769,6 +785,9 @@ class AuthController {
                 return next(new types_js_1.AppError('Email and password are required.', 400));
             }
             const lowerEmail = email.toLowerCase().trim();
+            if ((0, playReviewer_js_1.isPlayReviewerEmail)(lowerEmail)) {
+                return next(new types_js_1.AppError('Invalid email or password credentials.', 401));
+            }
             let admin = await AdminUser_js_1.AdminUserModel.findOne({ email: lowerEmail }).select('+passwordHash');
             if (!admin && (lowerEmail.endsWith('@genie.com') || lowerEmail.endsWith('@genie.in'))) {
                 admin = await AdminUser_js_1.AdminUserModel.findOne({

@@ -284,7 +284,7 @@ const storageSummary = (check) => {
     return checked || booked;
 };
 const photoSummary = (photoUrls) => Array.isArray(photoUrls) && photoUrls.length
-    ? `${photoUrls.length} uploaded\n${photoUrls.slice(0, 5).join('\n')}`
+    ? `${photoUrls.length} uploaded`
     : undefined;
 /** A pickup partner's check at the door changed the price, or the pickup didn't go ahead. */
 const doorstepCheckAlert = (check, r) => {

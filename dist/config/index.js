@@ -31,6 +31,7 @@ exports.config = {
             // Keys are secrets: set them in the environment only (never commit them).
             accountId: process.env.R2_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID || '',
             bucketName: process.env.R2_BUCKET_NAME || 'genie',
+            privateBucket: process.env.R2_PRIVATE_BUCKET_NAME || '',
             accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
             secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
             // Public address of the bucket (custom domain connected in Cloudflare R2)
@@ -88,6 +89,13 @@ exports.config = {
     groq: {
         apiKey: process.env.Groq_api || process.env.GROQ_API_KEY || process.env.GROQ_API || '',
         model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+    },
+    playReviewer: {
+        email: (process.env.PLAY_REVIEWER_EMAIL || '').toLowerCase().trim(),
+        code: (process.env.PLAY_REVIEWER_CODE || '').trim(),
+        get enabled() {
+            return Boolean(this.email && /^\d{6}$/.test(this.code));
+        },
     },
 };
 if (exports.config.isDeployed && (!process.env.JWT_ACCESS_SECRET || !process.env.JWT_REFRESH_SECRET)) {

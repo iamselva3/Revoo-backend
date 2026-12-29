@@ -8,6 +8,7 @@ const mongoose_1 = __importDefault(require("mongoose"));
 const PricingRule_js_1 = require("../../infrastructure/database/models/PricingRule.js");
 const PricingHistory_js_1 = require("../../infrastructure/database/models/PricingHistory.js");
 const SmartphoneModel_js_1 = require("../../infrastructure/database/models/SmartphoneModel.js");
+const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const ValuationEngine_js_1 = require("../../domain/services/ValuationEngine.js");
 /**
@@ -47,6 +48,8 @@ class PricingController {
         try {
             const { modelId } = req.params;
             const { variantId } = req.query;
+            if (variantId !== undefined && typeof variantId !== 'string')
+                return next(new types_js_1.AppError('Invalid variant ID.', 400));
             let rule = variantId
                 ? await PricingRule_js_1.PricingRuleModel.findOne({ modelId, variantId, isActive: true }).sort({ version: -1 })
                 : null;

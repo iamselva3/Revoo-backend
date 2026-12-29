@@ -11,6 +11,11 @@ import { EmailOtpLimitModel } from '../../infrastructure/database/models/EmailOt
 import { BuybackRequestModel } from '../../infrastructure/database/models/BuybackRequest.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { eraseCustomerAccount } from '../../infrastructure/security/eraseCustomerAccount.js';
+import {
+  ensureReviewerDemoData,
+  isPlayReviewerEmail,
+  verifyPlayReviewerCode,
+} from '../../infrastructure/security/playReviewer.js';
 import { AppError, UserStatus } from '../../shared/types.js';
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest } from '../middlewares/auth.middleware.js';
@@ -57,6 +62,23 @@ export class AuthController {
         normalizedDest = rawDest.toLowerCase().trim();
         if (!EMAIL_PATTERN.test(normalizedDest)) {
           return next(new AppError('Please enter a valid email address.', 400));
+        }
+
+        if (isPlayReviewerEmail(normalizedDest)) {
+          const reviewerLimit = await EmailOtpLimitModel.findOne({ email: `reviewer:${normalizedDest}` });
+          if (reviewerLimit?.lockedUntil && reviewerLimit.lockedUntil > now) {
+            return next(new AppError('Too many failed reviewer verification attempts. Please try again later.', 429));
+          }
+          return res.status(200).json({
+            success: true,
+            message: 'Verification code ready. Please enter your reviewer access code.',
+            data: {
+              destination: normalizedDest,
+              channel,
+              resendCooldownSeconds: 0,
+              expiresInSeconds: 300,
+            },
+          });
         }
 
         // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
@@ -194,6 +216,59 @@ export class AuthController {
         normalizedDest = rawDest.toLowerCase().trim();
         if (!EMAIL_PATTERN.test(normalizedDest)) {
           return next(new AppError('Please enter a valid email address.', 400));
+        }
+
+        if (isPlayReviewerEmail(normalizedDest)) {
+          const check = await verifyPlayReviewerCode(normalizedDest, otp);
+          if (!check.ok) {
+            if (check.locked) {
+              return next(new AppError('Too many failed reviewer verification attempts. Please try again later.', 429));
+            }
+            return next(
+              new AppError(
+                `Incorrect verification code. ${check.remainingAttempts ?? 0} attempts remaining.`,
+                400
+              )
+            );
+          }
+
+          let user = await UserModel.findOne({ email: normalizedDest });
+          if (!user) {
+            user = await UserModel.create({
+              email: normalizedDest,
+              fullName: 'Google Play Reviewer',
+              authProvider: 'email_otp',
+              isVerified: true,
+              status: UserStatus.ACTIVE,
+            });
+          } else {
+            if (user.status !== UserStatus.ACTIVE) {
+              return next(new AppError('Your account has been deactivated. Please contact support.', 403));
+            }
+            user.isVerified = true;
+            await user.save();
+          }
+
+          await ensureReviewerDemoData(user);
+          const tokenPair = await CustomerSessionService.issue(user, req.get('user-agent'), 'EMAIL_OTP');
+          return res.status(200).json({
+            success: true,
+            message: 'Authentication successful.',
+            data: {
+              user: {
+                id: user._id,
+                fullName: user.fullName,
+                phone: user.phone,
+                email: user.email,
+                isVerified: user.isVerified,
+                address: user.address,
+              },
+              tokens: {
+                accessToken: tokenPair.accessToken,
+                refreshToken: tokenPair.refreshToken,
+              },
+            },
+          });
         }
 
         // Security & Resend-quota protection: >3 sign-in code requests for an email locks that email for 24 hours.
@@ -817,6 +892,9 @@ export class AuthController {
         return next(new AppError('Email and password are required.', 400));
       }
       const lowerEmail = email.toLowerCase().trim();
+      if (isPlayReviewerEmail(lowerEmail)) {
+        return next(new AppError('Invalid email or password credentials.', 401));
+      }
       let admin: any = await AdminUserModel.findOne({ email: lowerEmail }).select('+passwordHash');
       if (!admin && (lowerEmail.endsWith('@genie.com') || lowerEmail.endsWith('@genie.in'))) {
         admin = await AdminUserModel.findOne({

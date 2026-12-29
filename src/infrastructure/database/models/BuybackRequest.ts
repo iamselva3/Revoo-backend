@@ -61,6 +61,7 @@ export interface IBuybackRequestDocument extends Document {
   };
   scheduledPickupDate?: string;
   preferredTimeWindow?: string;
+  isReviewerDemo?: boolean;
   /** How the customer wants to be paid at handover (captured on the booking form). */
   payoutDetails?: {
     method: 'UPI' | 'BANK_TRANSFER' | 'INSTANT_CASH';
@@ -201,6 +202,7 @@ const BuybackRequestSchema = new Schema<IBuybackRequestDocument>(
     },
     scheduledPickupDate: { type: String },
     preferredTimeWindow: { type: String },
+    isReviewerDemo: { type: Boolean, default: false, index: true },
     payoutDetails: {
       method: { type: String, enum: ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'] },
       upiId: { type: String, trim: true },

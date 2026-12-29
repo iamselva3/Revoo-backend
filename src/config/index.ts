@@ -87,6 +87,13 @@ export const config = {
     apiKey: process.env.Groq_api || process.env.GROQ_API_KEY || process.env.GROQ_API || '',
     model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
   },
+  playReviewer: {
+    email: (process.env.PLAY_REVIEWER_EMAIL || '').toLowerCase().trim(),
+    code: (process.env.PLAY_REVIEWER_CODE || '').trim(),
+    get enabled(): boolean {
+      return Boolean(this.email && /^\d{6}$/.test(this.code));
+    },
+  },
 };
 
 if (config.isDeployed && (!process.env.JWT_ACCESS_SECRET || !process.env.JWT_REFRESH_SECRET)) {

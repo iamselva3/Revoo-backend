@@ -27,7 +27,7 @@ const errorHandler = (err, req, res, next) => {
     if (err.name === 'ZodError') {
         statusCode = 400;
         message = 'Validation failed for request data.';
-        errors = err.errors;
+        errors = err.issues;
     }
     // Handle Multer upload errors (e.g., file > 10MB, unexpected field)
     if (err.name === 'MulterError') {

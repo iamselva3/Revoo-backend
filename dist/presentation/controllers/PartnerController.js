@@ -10,6 +10,7 @@ const BuybackRequest_js_1 = require("../../infrastructure/database/models/Buybac
 const StorageVariant_js_1 = require("../../infrastructure/database/models/StorageVariant.js");
 const SmartphoneModel_js_1 = require("../../infrastructure/database/models/SmartphoneModel.js");
 const DoorstepCheck_js_1 = require("../../infrastructure/database/models/DoorstepCheck.js");
+const DeviceImage_js_1 = require("../../infrastructure/database/models/DeviceImage.js");
 const DoorstepPricing_js_1 = require("../../infrastructure/pricing/DoorstepPricing.js");
 const tokenService_js_1 = require("../../infrastructure/security/tokenService.js");
 const NotificationService_js_1 = require("../../infrastructure/notifications/NotificationService.js");
@@ -133,10 +134,6 @@ const requestView = async (r) => {
         })),
     };
 };
-const cleanPhotoUrls = (raw) => (Array.isArray(raw) ? raw : [])
-    .map((u) => String(u || '').trim())
-    .filter((u) => /^https?:\/\/\S+$/i.test(u) && u.length <= 500)
-    .slice(0, 8);
 class PartnerController {
     /** POST /partner/login: phone number (or employee code) and the 6-digit PIN the admin set. */
     static async login(req, res, next) {
@@ -303,7 +300,7 @@ class PartnerController {
                 outcome,
                 notBuyableReason: outcome === 'NOT_BUYABLE' ? notBuyableReason : undefined,
                 imei: imei || undefined,
-                photoUrls: cleanPhotoUrls(body.photoUrls),
+                photoUrls: await (0, DeviceImage_js_1.bookingPhotos)(body.photoUrls, req.partner.id, 'INSPECTOR'),
                 notes,
             });
             // Keep indicative quote intact, move status to RECEIVED_BY_PARTNER when customer agrees to sell,

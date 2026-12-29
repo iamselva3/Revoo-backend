@@ -67,6 +67,7 @@ const authenticateAdmin = async (req, res, next) => {
         req.admin = {
             ...decoded,
             id: admin._id.toString(),
+            role: admin.role,
         };
         next();
     }

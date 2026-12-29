@@ -360,7 +360,10 @@ class NotificationService {
                     return { success: false, delivered: false, message: err.message };
                 }
             }
-            // WhatsApp dev adapter - log to console for testing
+            if (index_js_1.config.isDeployed) {
+                return { success: false, delivered: false, message: 'WhatsApp sign-in is temporarily unavailable.' };
+            }
+            // Local development adapter
             console.log(`[WHATSAPP ADAPTER (DEV)] OTP for ${destination}: ${otp}`);
             return { success: true, delivered: false, message: 'WhatsApp OTP sent (Development sandbox)' };
         }

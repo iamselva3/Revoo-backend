@@ -79,6 +79,41 @@ class StorageService {
         }
         return this.s3Client;
     }
+    static privateBucket() {
+        const { privateBucket, bucketName } = index_js_1.config.storage.r2;
+        if (!privateBucket || privateBucket === bucketName || !this.isR2Enabled()) {
+            throw new types_js_1.AppError('Private image storage is not configured.', 503);
+        }
+        return privateBucket;
+    }
+    static async deletePrivateRequestImage(name) {
+        if (!/^[a-f0-9-]{36}\.(jpg|png|avif|gif|webp)$/.test(name))
+            throw new types_js_1.AppError('Invalid photo reference.', 400);
+        if (this.isR2Enabled() || (index_js_1.config.isDeployed && index_js_1.config.storage.driver === 'r2')) {
+            await this.getS3Client().send(new client_s3_1.DeleteObjectCommand({ Bucket: this.privateBucket(), Key: 'requests/' + name }));
+            return;
+        }
+        try {
+            await fs_1.default.promises.unlink(path_1.default.join(uploadBasePath + '-private', 'requests', name));
+        }
+        catch (error) {
+            if (error.code !== 'ENOENT')
+                throw error;
+        }
+    }
+    static async readEvidence(folder, name, legacy) {
+        // Legacy R2 objects are copied under their original keys before cutover.
+        if (this.isR2Enabled() || (index_js_1.config.isDeployed && index_js_1.config.storage.driver === 'r2')) {
+            const result = await this.getS3Client().send(new client_s3_1.GetObjectCommand({
+                Bucket: this.privateBucket(),
+                Key: legacy ? `uploads/${folder}/${name}` : `${folder}/${name}`,
+            }));
+            if (!result.Body)
+                throw new types_js_1.AppError('Photo not found.', 404);
+            return Buffer.from(await result.Body.transformToByteArray());
+        }
+        return fs_1.default.promises.readFile(path_1.default.join(uploadBasePath + '-private', ...(legacy ? ['uploads', folder, name] : [folder, name])));
+    }
     /**
      * Stores an image and returns its public URL. The file name includes a hash of the content, so
      * a changed photo always gets a new URL (no stale caches) and re-uploading the same photo is free.
@@ -91,6 +126,21 @@ class StorageService {
             throw new types_js_1.AppError('The image is empty.', 400);
         if (buffer.length > MAX_IMAGE_BYTES)
             throw new types_js_1.AppError('Image is too large (max 10 MB).', 413);
+        if (folder === 'requests' || folder === 'payments') {
+            const name = crypto_1.default.randomUUID() + ext;
+            const key = `${folder}/${name}`;
+            if (this.isR2Enabled() || (index_js_1.config.isDeployed && index_js_1.config.storage.driver === 'r2')) {
+                await this.getS3Client().send(new client_s3_1.PutObjectCommand({
+                    Bucket: this.privateBucket(), Key: key, Body: buffer, ContentType: mimeType, CacheControl: 'private, no-store',
+                }));
+            }
+            else {
+                const dir = path_1.default.join(uploadBasePath + '-private', folder);
+                await fs_1.default.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+                await fs_1.default.promises.writeFile(path_1.default.join(dir, name), buffer, { flag: 'wx', mode: 0o600 });
+            }
+            return { url: `/api/v1/evidence/${key}`, key };
+        }
         const hash = crypto_1.default.createHash('sha256').update(buffer).digest('hex').slice(0, 12);
         const fileName = `${slugify(nameHint) || 'image'}-${hash}${ext}`;
         const key = `uploads/${folder}/${fileName}`;

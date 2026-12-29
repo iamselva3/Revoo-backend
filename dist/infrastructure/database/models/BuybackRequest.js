@@ -135,6 +135,7 @@ const BuybackRequestSchema = new mongoose_1.Schema({
     },
     scheduledPickupDate: { type: String },
     preferredTimeWindow: { type: String },
+    isReviewerDemo: { type: Boolean, default: false, index: true },
     payoutDetails: {
         method: { type: String, enum: ['UPI', 'BANK_TRANSFER', 'INSTANT_CASH'] },
         upiId: { type: String, trim: true },

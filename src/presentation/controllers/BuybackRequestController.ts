@@ -30,6 +30,7 @@ import { AppError, RequestStatus, FinalOfferStatus, PaymentMethod, PaymentStatus
 import { logAuditEvent } from '../middlewares/audit.middleware.js';
 import { AuthenticatedCustomerRequest, AuthenticatedAdminRequest, AuthenticatedPartnerRequest } from '../middlewares/auth.middleware.js';
 import { StorageService } from '../../infrastructure/storage/StorageService.js';
+import { isPlayReviewerEmail } from '../../infrastructure/security/playReviewer.js';
 import { DeviceImageModel, bookingPhotos } from '../../infrastructure/database/models/DeviceImage.js';
 import { UserModel } from '../../infrastructure/database/models/User.js';
 import { EmployeeModel } from '../../infrastructure/database/models/Employee.js';
@@ -394,6 +395,7 @@ export class BuybackRequestController {
           payoutDetails,
           scheduledPickupDate: rawBody.scheduledPickupDate || rawBody.pickupAddress?.scheduledDate || rawBody.pickupAddress?.preferredSlot,
           preferredTimeWindow: rawBody.preferredTimeWindow || rawBody.pickupAddress?.preferredSlot,
+          isReviewerDemo: isPlayReviewerEmail(req.user?.email),
           status: RequestStatus.SUBMITTED,
           timeline: [
             {
@@ -406,21 +408,25 @@ export class BuybackRequestController {
         }),
       });
 
-      // Dispatch notification to operations
-      await NotificationService.notify({
-        recipientType: 'ADMIN',
-        destination: 'admin@revoo.com',
-        channel: 'IN_APP',
-        title: `New Buyback Request: ${requestNumber}`,
-        body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
-        metadata: { requestId: buybackRequest._id, requestNumber },
-      });
-      // Email the team and customer (customer confirmation uses Resend HTTPS API cleanly without throwing)
+      const isReviewerBooking = Boolean(buybackRequest.isReviewerDemo);
+      let confirmationEmailSent = false;
       const savedObj = buybackRequest.toObject();
-      void NotificationService.emailAdmins(newPickupRequestAlert(savedObj));
-      const confirmationEmailSent = savedObj.customerDetails?.email
-        ? await NotificationService.emailCustomer(savedObj.customerDetails.email, customerPickupConfirmationEmail(savedObj))
-        : false;
+      if (!isReviewerBooking) {
+        // Dispatch notification to operations
+        await NotificationService.notify({
+          recipientType: 'ADMIN',
+          destination: 'admin@revoo.com',
+          channel: 'IN_APP',
+          title: `New Buyback Request: ${requestNumber}`,
+          body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
+          metadata: { requestId: buybackRequest._id, requestNumber },
+        });
+        // Email the team and customer (customer confirmation uses Resend HTTPS API cleanly without throwing)
+        void NotificationService.emailAdmins(newPickupRequestAlert(savedObj));
+        confirmationEmailSent = savedObj.customerDetails?.email
+          ? await NotificationService.emailCustomer(savedObj.customerDetails.email, customerPickupConfirmationEmail(savedObj))
+          : false;
+      }
 
       res.status(201).json({
         success: true,
@@ -679,7 +685,7 @@ export class BuybackRequestController {
   public static async adminListRequests(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
     try {
       const { status, brandId, search, page = '1', limit = '20' } = req.query;
-      const filter: any = {};
+      const filter: any = { isReviewerDemo: { $ne: true } };
 
       if (status) filter.status = status;
       if (brandId) filter['deviceDetails.brandId'] = brandId;
@@ -762,6 +768,9 @@ export class BuybackRequestController {
 
       const request = await BuybackRequestModel.findById(id);
       if (!request) return next(new AppError('Request not found', 404));
+      if (request.isReviewerDemo) {
+        return next(new AppError('Cannot assign real pickup partners to a Google Play reviewer demo booking.', 400));
+      }
       if (!ASSIGN_ALLOWED_FROM.has(request.status)) {
         return next(new AppError(`Cannot assign collection for request in status: ${request.status}`, 400));
       }
@@ -1065,6 +1074,9 @@ export class BuybackRequestController {
 
       const request = await BuybackRequestModel.findById(id);
       if (!request) return next(new AppError('Request not found', 404));
+      if (request.isReviewerDemo) {
+        return next(new AppError('Cannot record real payouts on a Google Play reviewer demo booking.', 400));
+      }
 
       const doorstepAgreed = request.status === RequestStatus.COLLECTED && request.doorstepCheck?.outcome === 'AGREED';
       if (

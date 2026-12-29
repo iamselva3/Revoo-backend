@@ -5,7 +5,6 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BuybackRequestController = void 0;
 const mongoose_1 = __importDefault(require("mongoose"));
-const crypto_1 = __importDefault(require("crypto"));
 const BuybackRequest_js_1 = require("../../infrastructure/database/models/BuybackRequest.js");
 const Inspection_js_1 = require("../../infrastructure/database/models/Inspection.js");
 const FinalOffer_js_1 = require("../../infrastructure/database/models/FinalOffer.js");
@@ -22,6 +21,7 @@ const DoorstepCheck_js_1 = require("../../infrastructure/database/models/Doorste
 const types_js_1 = require("../../shared/types.js");
 const audit_middleware_js_1 = require("../middlewares/audit.middleware.js");
 const StorageService_js_1 = require("../../infrastructure/storage/StorageService.js");
+const playReviewer_js_1 = require("../../infrastructure/security/playReviewer.js");
 const DeviceImage_js_1 = require("../../infrastructure/database/models/DeviceImage.js");
 const User_js_1 = require("../../infrastructure/database/models/User.js");
 const Employee_js_1 = require("../../infrastructure/database/models/Employee.js");
@@ -164,7 +164,7 @@ class BuybackRequestController {
             if (!pickupAddress?.street || !pickupAddress.city || !pickupAddress.state || !/^\d{6}$/.test(pickupAddress.pincode)) {
                 return next(new types_js_1.AppError('Please enter your full pickup address with a valid 6-digit pincode.', 400));
             }
-            const photoUrls = rawBody.photoUrls;
+            const photoUrls = await (0, DeviceImage_js_1.bookingPhotos)(rawBody.photoUrls, userId, 'CUSTOMER');
             // Resolve the exact catalogue device and its admin-configured price. Never fall back to an
             // unrelated model: booking the wrong device would quote the customer the wrong price.
             const resolved = await DevicePriceResolver_js_1.DevicePriceResolver.resolve({
@@ -353,6 +353,7 @@ class BuybackRequestController {
                     payoutDetails,
                     scheduledPickupDate: rawBody.scheduledPickupDate || rawBody.pickupAddress?.scheduledDate || rawBody.pickupAddress?.preferredSlot,
                     preferredTimeWindow: rawBody.preferredTimeWindow || rawBody.pickupAddress?.preferredSlot,
+                    isReviewerDemo: (0, playReviewer_js_1.isPlayReviewerEmail)(req.user?.email),
                     status: types_js_1.RequestStatus.SUBMITTED,
                     timeline: [
                         {
@@ -364,21 +365,25 @@ class BuybackRequestController {
                     ],
                 }),
             });
-            // Dispatch notification to operations
-            await NotificationService_js_1.NotificationService.notify({
-                recipientType: 'ADMIN',
-                destination: 'admin@revoo.com',
-                channel: 'IN_APP',
-                title: `New Buyback Request: ${requestNumber}`,
-                body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
-                metadata: { requestId: buybackRequest._id, requestNumber },
-            });
-            // Email the team and customer (customer confirmation uses Resend HTTPS API cleanly without throwing)
+            const isReviewerBooking = Boolean(buybackRequest.isReviewerDemo);
+            let confirmationEmailSent = false;
             const savedObj = buybackRequest.toObject();
-            void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newPickupRequestAlert)(savedObj));
-            const confirmationEmailSent = savedObj.customerDetails?.email
-                ? await NotificationService_js_1.NotificationService.emailCustomer(savedObj.customerDetails.email, (0, adminAlerts_js_1.customerPickupConfirmationEmail)(savedObj))
-                : false;
+            if (!isReviewerBooking) {
+                // Dispatch notification to operations
+                await NotificationService_js_1.NotificationService.notify({
+                    recipientType: 'ADMIN',
+                    destination: 'admin@revoo.com',
+                    channel: 'IN_APP',
+                    title: `New Buyback Request: ${requestNumber}`,
+                    body: `New request for ${model.name} (${storageCapacity}) with estimate ₹${valuation.finalCalculatedAmount}.`,
+                    metadata: { requestId: buybackRequest._id, requestNumber },
+                });
+                // Email the team and customer (customer confirmation uses Resend HTTPS API cleanly without throwing)
+                void NotificationService_js_1.NotificationService.emailAdmins((0, adminAlerts_js_1.newPickupRequestAlert)(savedObj));
+                confirmationEmailSent = savedObj.customerDetails?.email
+                    ? await NotificationService_js_1.NotificationService.emailCustomer(savedObj.customerDetails.email, (0, adminAlerts_js_1.customerPickupConfirmationEmail)(savedObj))
+                    : false;
+            }
             res.status(201).json({
                 success: true,
                 message: 'Buyback request submitted successfully.',
@@ -453,22 +458,21 @@ class BuybackRequestController {
             }
             const candidates = [normalized, normalized.replace(/^GENIE-/i, 'REV-')];
             const request = await BuybackRequest_js_1.BuybackRequestModel.findOne({ requestNumber: { $in: candidates } })
-                .populate('deviceDetails.modelId', 'imageUrl slug')
+                .select('requestNumber status createdAt scheduledPickupDate preferredTimeWindow deviceDetails.modelName deviceDetails.storageCapacity timeline.status timeline.timestamp')
                 .lean();
-            if (!request) {
+            if (!request)
                 return next(new types_js_1.AppError('Booking not found. Please check your booking number.', 404));
-            }
-            const view = toCustomerRequestView(request);
-            const { customer: _c, customerDetails: _cd, pickupAddress: _pa, payoutDetails: _pd, userId: _uid, ...safeView } = view;
-            res.status(200).json({
+            res.set('Cache-Control', 'no-store').json({
                 success: true,
                 data: {
-                    ...safeView,
-                    pickupAddress: {
-                        city: request.pickupAddress?.city,
-                        state: request.pickupAddress?.state,
-                        pincode: request.pickupAddress?.pincode,
-                    },
+                    publicTracking: true,
+                    requestNumber: normalized.replace(/^REV-/i, 'GENIE-'),
+                    status: request.status,
+                    createdAt: request.createdAt,
+                    scheduledPickupDate: request.scheduledPickupDate,
+                    preferredTimeWindow: request.preferredTimeWindow,
+                    device: { modelName: request.deviceDetails?.modelName, variant: request.deviceDetails?.storageCapacity },
+                    timeline: request.timeline?.map(({ status, timestamp }) => ({ status, timestamp })),
                 },
             });
         }
@@ -572,12 +576,12 @@ class BuybackRequestController {
             if (!req.file) {
                 return next(new types_js_1.AppError('No file uploaded or file rejected by validator.', 400));
             }
-            // Random name: customer photos must not be guessable from their URL
-            const { url: fileUrl } = await StorageService_js_1.StorageService.saveImage(req.file.buffer, req.file.mimetype, 'requests', crypto_1.default.randomBytes(8).toString('hex'));
+            const { url: fileUrl } = await StorageService_js_1.StorageService.saveImage(req.file.buffer, req.file.mimetype, 'requests');
             const deviceImage = await DeviceImage_js_1.DeviceImageModel.create({
                 imageUrl: fileUrl,
                 imageType: req.body.imageType || 'CUSTOMER_FRONT',
-                uploadedByRole: 'CUSTOMER',
+                uploadedByRole: req.partner ? 'INSPECTOR' : 'CUSTOMER',
+                uploadedById: req.partner?.id || req.user?.id,
                 fileSizeBytes: req.file.size,
                 mimeType: req.file.mimetype,
             });
@@ -598,7 +602,7 @@ class BuybackRequestController {
     static async adminListRequests(req, res, next) {
         try {
             const { status, brandId, search, page = '1', limit = '20' } = req.query;
-            const filter = {};
+            const filter = { isReviewerDemo: { $ne: true } };
             if (status)
                 filter.status = status;
             if (brandId)
@@ -676,6 +680,9 @@ class BuybackRequestController {
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
+            if (request.isReviewerDemo) {
+                return next(new types_js_1.AppError('Cannot assign real pickup partners to a Google Play reviewer demo booking.', 400));
+            }
             if (!ASSIGN_ALLOWED_FROM.has(request.status)) {
                 return next(new types_js_1.AppError(`Cannot assign collection for request in status: ${request.status}`, 400));
             }
@@ -942,9 +949,15 @@ class BuybackRequestController {
         try {
             const { id } = req.params;
             const { amount, paymentMethod, paymentReference, paymentProofUrl, notes } = req.body || {};
+            if (paymentProofUrl && (typeof paymentProofUrl !== 'string' || !/^\/api\/v1\/evidence\/payments\/[a-f0-9-]{36}\.(jpg|png|avif|gif|webp)$/.test(paymentProofUrl))) {
+                return next(new types_js_1.AppError('Upload a private payment proof before recording payment.', 400));
+            }
             const request = await BuybackRequest_js_1.BuybackRequestModel.findById(id);
             if (!request)
                 return next(new types_js_1.AppError('Request not found', 404));
+            if (request.isReviewerDemo) {
+                return next(new types_js_1.AppError('Cannot record real payouts on a Google Play reviewer demo booking.', 400));
+            }
             const doorstepAgreed = request.status === types_js_1.RequestStatus.COLLECTED && request.doorstepCheck?.outcome === 'AGREED';
             if (request.status !== types_js_1.RequestStatus.OFFER_ACCEPTED &&
                 request.status !== types_js_1.RequestStatus.PAYMENT_PROCESSING &&

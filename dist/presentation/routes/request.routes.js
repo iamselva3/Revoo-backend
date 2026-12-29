@@ -6,9 +6,10 @@ const auth_middleware_js_1 = require("../middlewares/auth.middleware.js");
 const StorageService_js_1 = require("../../infrastructure/storage/StorageService.js");
 const rateLimiter_middleware_js_1 = require("../middlewares/rateLimiter.middleware.js");
 const types_js_1 = require("../../shared/types.js");
+const evidence_routes_js_1 = require("./evidence.routes.js");
 const router = (0, express_1.Router)();
 // File upload (rate-limited to prevent unauthenticated storage abuse)
-router.post('/upload', rateLimiter_middleware_js_1.uploadLimiter, StorageService_js_1.upload.single('image'), BuybackRequestController_js_1.BuybackRequestController.uploadDeviceImage);
+router.post('/upload', rateLimiter_middleware_js_1.uploadLimiter, evidence_routes_js_1.identifyEvidenceActor, StorageService_js_1.upload.single('image'), BuybackRequestController_js_1.BuybackRequestController.uploadDeviceImage);
 // Customer endpoints (submit allows both logged-in customers and guest bookings; track supports public booking-code lookup)
 router.post('/', auth_middleware_js_1.optionalAuthenticateCustomer, BuybackRequestController_js_1.BuybackRequestController.submitRequest);
 router.get('/track/:requestNumber', BuybackRequestController_js_1.BuybackRequestController.trackByRequestNumber);
