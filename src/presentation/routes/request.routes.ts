@@ -14,7 +14,7 @@ router.post('/upload', uploadLimiter, identifyEvidenceActor, upload.single('imag
 
 // Customer endpoints (submit allows both logged-in customers and guest bookings; track supports public booking-code lookup)
 router.post('/', optionalAuthenticateCustomer, BuybackRequestController.submitRequest);
-router.get('/track/:requestNumber', BuybackRequestController.trackByRequestNumber);
+router.get('/track/:requestNumber', optionalAuthenticateCustomer, BuybackRequestController.trackByRequestNumber);
 router.get('/my', authenticateCustomer, BuybackRequestController.getMyRequests);
 router.get('/my/:id', authenticateCustomer, BuybackRequestController.getMyRequestDetails);
 router.post('/my/:id/decision', authenticateCustomer, BuybackRequestController.handleCustomerOfferDecision);

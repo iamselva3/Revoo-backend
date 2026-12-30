@@ -447,8 +447,10 @@ class BuybackRequestController {
         }
     }
     /**
-     * Public booking lookup by human request number (e.g. GENIE-2026-1042) for guest customers
-     * tracking their pickup. Returns status/device/timeline/doorstep summary without PII/bank details.
+     * Booking lookup by human request number (e.g. GENIE-2026-1042).
+     * - Logged-in customers may only track bookings belonging to their own account (or matching their verified email/phone).
+     * - Registered-user bookings cannot be tracked anonymously without logging in.
+     * - Guest bookings (no userId) remain trackable with non-PII status/timeline summary only.
      */
     static async trackByRequestNumber(req, res, next) {
         try {
@@ -458,10 +460,26 @@ class BuybackRequestController {
             }
             const candidates = [normalized, normalized.replace(/^GENIE-/i, 'REV-')];
             const request = await BuybackRequest_js_1.BuybackRequestModel.findOne({ requestNumber: { $in: candidates } })
-                .select('requestNumber status createdAt scheduledPickupDate preferredTimeWindow deviceDetails.modelName deviceDetails.storageCapacity timeline.status timeline.timestamp')
+                .select('userId customerDetails.email customerDetails.phone requestNumber status createdAt scheduledPickupDate preferredTimeWindow deviceDetails.modelName deviceDetails.storageCapacity timeline.status timeline.timestamp')
                 .lean();
             if (!request)
                 return next(new types_js_1.AppError('Booking not found. Please check your booking number.', 404));
+            if (req.user?.id) {
+                const ownsByUserId = Boolean(request.userId && String(request.userId) === req.user.id);
+                const ownsGuestByEmail = Boolean(!request.userId &&
+                    req.user.email &&
+                    request.customerDetails?.email &&
+                    request.customerDetails.email.toLowerCase().trim() === req.user.email.toLowerCase().trim());
+                const reqPhoneDigits = (req.user.phone || '').replace(/\D/g, '').slice(-10);
+                const bookingPhoneDigits = (request.customerDetails?.phone || '').replace(/\D/g, '').slice(-10);
+                const ownsGuestByPhone = Boolean(!request.userId && reqPhoneDigits.length === 10 && reqPhoneDigits === bookingPhoneDigits);
+                if (!ownsByUserId && !ownsGuestByEmail && !ownsGuestByPhone) {
+                    return next(new types_js_1.AppError('Booking not found for your account.', 404));
+                }
+            }
+            else if (request.userId) {
+                return next(new types_js_1.AppError('Please log in to the account that owns this booking to track it.', 401));
+            }
             res.set('Cache-Control', 'no-store').json({
                 success: true,
                 data: {
