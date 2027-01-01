@@ -20,6 +20,8 @@ router.get('/admin/models', ...bikeAdmin, BikeController.adminListModels);
 router.post('/admin/brands', ...bikeAdmin, BikeController.adminCreateBrand);
 router.post('/admin/models', ...bikeAdmin, BikeController.adminCreateModel);
 router.patch('/admin/models/:id/price', ...bikeAdmin, BikeController.adminUpdateModelPrice);
+router.put('/admin/models/:id/pricing-rules', ...bikeAdmin, BikeController.adminUpdateModelRules);
+router.post('/admin/bulk-adjust-price', ...bikeAdmin, BikeController.adminBulkAdjustPrice);
 router.delete('/admin/models/:id', ...bikeAdmin, BikeController.adminDeleteModel);
 router.get('/admin/pricing-config', ...bikeAdmin, BikeController.adminGetPricingConfig);
 router.put('/admin/pricing-config', ...bikeAdmin, BikeController.adminUpdatePricingConfig);

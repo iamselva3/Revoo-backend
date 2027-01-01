@@ -1,3 +1,4 @@
+import { IBikeModelDocument } from '../../infrastructure/database/models/BikeModel.js';
 import { IBikePricingConfigDocument } from '../../infrastructure/database/models/BikePricingConfig.js';
 
 export interface BikeEstimateInput {
@@ -81,6 +82,28 @@ const FAULT_LABELS: Record<keyof IBikePricingConfigDocument['conditionDeductions
   hornSwitches: 'Horn / Handlebar switches issue',
   spareKeyMissing: 'Spare key missing',
 };
+
+export function mergeBikePricingConfig(
+  globalCfg: IBikePricingConfigDocument,
+  custom?: IBikeModelDocument['customPricingRules']
+): IBikePricingConfigDocument {
+  if (!custom) return globalCfg;
+  return {
+    ...globalCfg,
+    ageDepreciation: { ...globalCfg.ageDepreciation, ...(custom.ageDepreciation || {}) },
+    kmDepreciation: { ...globalCfg.kmDepreciation, ...(custom.kmDepreciation || {}) },
+    ownerDepreciation: { ...globalCfg.ownerDepreciation, ...(custom.ownerDepreciation || {}) },
+    conditionDeductions: {
+      ...globalCfg.conditionDeductions,
+      ...(custom.conditionDeductions || {}),
+      faults: {
+        ...globalCfg.conditionDeductions.faults,
+        ...(custom.conditionDeductions?.faults || {}),
+      },
+    },
+    minFloorPct: custom.minFloorPct ?? globalCfg.minFloorPct,
+  } as IBikePricingConfigDocument;
+}
 
 export function calculateBikeEstimate(input: BikeEstimateInput, cfg: IBikePricingConfigDocument): BikeEstimateResult {
   const basePrice = Math.max(0, Math.round(input.basePrice || 0));

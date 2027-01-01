@@ -4,7 +4,7 @@ import { BikeBrandModel } from '../../infrastructure/database/models/BikeBrand.j
 import { BikeModel } from '../../infrastructure/database/models/BikeModel.js';
 import { BikeEnquiryModel } from '../../infrastructure/database/models/BikeEnquiry.js';
 import { getOrCreateBikePricingConfig } from '../../infrastructure/database/models/BikePricingConfig.js';
-import { calculateBikeEstimate } from '../../domain/services/BikeValuationService.js';
+import { calculateBikeEstimate, mergeBikePricingConfig } from '../../domain/services/BikeValuationService.js';
 import { runDrivexSync } from '../../infrastructure/pricing/drivex/DrivexSyncService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { config } from '../../config/index.js';
@@ -355,6 +355,7 @@ export class BikeController {
       ]);
       if (!model) return next(new AppError('Bike model not found.', 404));
 
+      const effectiveCfg = mergeBikePricingConfig(cfg, (model as any).customPricingRules);
       const result = calculateBikeEstimate(
         {
           basePrice: Number((model as any).basePrice || 0),
@@ -363,7 +364,7 @@ export class BikeController {
           ownersCount,
           condition,
         },
-        cfg
+        effectiveCfg
       );
       res.status(200).json({ success: true, data: result });
     } catch (err) {
@@ -443,6 +444,57 @@ export class BikeController {
         await doc.save();
       }
       res.status(200).json({ success: true, data: doc });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** PUT /bikes/admin/models/:id/pricing-rules */
+  public static async adminUpdateModelRules(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(id)) return next(new AppError('Model not found.', 404));
+      const rules = req.body?.customPricingRules ?? null;
+      const doc = await BikeModel.findByIdAndUpdate(
+        id,
+        rules ? { $set: { customPricingRules: rules } } : { $unset: { customPricingRules: '' } },
+        { new: true }
+      ).lean();
+      if (!doc) return next(new AppError('Model not found.', 404));
+      res.status(200).json({ success: true, data: doc });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /bikes/admin/bulk-adjust-price */
+  public static async adminBulkAdjustPrice(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const mode = req.body?.mode === 'percent' ? 'percent' : 'fixed';
+      const value = Number(req.body?.value) || 0;
+      if (!value) return next(new AppError('Adjustment value cannot be 0.', 400));
+
+      const models = await BikeModel.find({ basePrice: { $gt: 0 } });
+      let updated = 0;
+      for (const doc of models) {
+        const prev = Number(doc.basePrice || 0);
+        const rawNext = mode === 'percent' ? prev * (1 + value / 100) : prev + value;
+        const nextPrice = Math.max(1000, Math.round(rawNext / 100) * 100);
+        if (nextPrice !== prev) {
+          doc.priceHistory.push({
+            date: new Date(),
+            source: 'ADMIN_BULK',
+            previousPrice: prev,
+            newPrice: nextPrice,
+            note: `Bulk ${mode === 'percent' ? `${value}%` : `₹${value}`} adjustment`,
+          });
+          if (doc.priceHistory.length > 30) doc.priceHistory = doc.priceHistory.slice(-30);
+          doc.basePrice = nextPrice;
+          await doc.save();
+          updated++;
+        }
+      }
+      res.status(200).json({ success: true, data: { updated, total: models.length } });
     } catch (err) {
       next(err);
     }

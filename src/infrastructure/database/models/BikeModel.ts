@@ -8,6 +8,45 @@ export interface IBikePriceHistoryEntry {
   note?: string;
 }
 
+export interface IBikeCustomPricingRules {
+  ageDepreciation?: Partial<{
+    under1YearPct: number;
+    years1To2Pct: number;
+    years2To3Pct: number;
+    years3To5Pct: number;
+    years5To7Pct: number;
+    years7To10Pct: number;
+    above10YearsPct: number;
+  }>;
+  kmDepreciation?: Partial<{
+    under5kPct: number;
+    km5kTo15kPct: number;
+    km15kTo30kPct: number;
+    km30kTo50kPct: number;
+    above50kPct: number;
+  }>;
+  ownerDepreciation?: Partial<{
+    owner1Pct: number;
+    owner2Pct: number;
+    owner3Pct: number;
+    owner4PlusPct: number;
+  }>;
+  conditionDeductions?: {
+    notRunningPct?: number;
+    engineOpenedPct?: number;
+    noWarrantyPct?: number;
+    tyresAveragePct?: number;
+    tyresWornPct?: number;
+    bodyMinorScratchesPct?: number;
+    bodyDentsMajorPct?: number;
+    bodyAccidentPct?: number;
+    lightsPartialPct?: number;
+    lightsDamagedPct?: number;
+    faults?: Record<string, number>;
+  };
+  minFloorPct?: number;
+}
+
 export interface IBikeModelDocument extends Document {
   brandId: Types.ObjectId;
   name: string;
@@ -18,6 +57,7 @@ export interface IBikeModelDocument extends Document {
   drivexPrice: number;
   drivexModelName?: string;
   lastDrivexSyncAt?: Date;
+  customPricingRules?: IBikeCustomPricingRules;
   priceHistory: IBikePriceHistoryEntry[];
   displayOrder: number;
   isActive: boolean;
@@ -47,6 +87,7 @@ const BikeModelSchema = new Schema<IBikeModelDocument>(
     drivexPrice: { type: Number, default: 0, min: 0 },
     drivexModelName: { type: String, trim: true },
     lastDrivexSyncAt: { type: Date },
+    customPricingRules: { type: Schema.Types.Mixed },
     priceHistory: { type: [BikePriceHistorySchema], default: [] },
     displayOrder: { type: Number, default: 9999, index: true },
     isActive: { type: Boolean, default: true, index: true },
