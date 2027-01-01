@@ -3,6 +3,9 @@ import mongoose from 'mongoose';
 import { BikeBrandModel } from '../../infrastructure/database/models/BikeBrand.js';
 import { BikeModel } from '../../infrastructure/database/models/BikeModel.js';
 import { BikeEnquiryModel } from '../../infrastructure/database/models/BikeEnquiry.js';
+import { getOrCreateBikePricingConfig } from '../../infrastructure/database/models/BikePricingConfig.js';
+import { calculateBikeEstimate } from '../../domain/services/BikeValuationService.js';
+import { runDrivexSync } from '../../infrastructure/pricing/drivex/DrivexSyncService.js';
 import { NotificationService } from '../../infrastructure/notifications/NotificationService.js';
 import { config } from '../../config/index.js';
 import { AppError } from '../../shared/types.js';
@@ -334,6 +337,112 @@ export class BikeController {
       if (!mongoose.Types.ObjectId.isValid(id)) return next(new AppError('Model not found.', 404));
       await BikeModel.findByIdAndDelete(id);
       res.status(200).json({ success: true, message: 'Bike model removed.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /bikes/estimate */
+  public static async estimatePrice(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { modelId, manufacturingYear, kilometersDriven, ownersCount, condition } = req.body || {};
+      if (!modelId || !mongoose.Types.ObjectId.isValid(String(modelId))) {
+        return next(new AppError('Valid bike modelId is required.', 400));
+      }
+      const [model, cfg] = await Promise.all([
+        BikeModel.findById(modelId).lean(),
+        getOrCreateBikePricingConfig(),
+      ]);
+      if (!model) return next(new AppError('Bike model not found.', 404));
+
+      const result = calculateBikeEstimate(
+        {
+          basePrice: Number((model as any).basePrice || 0),
+          manufacturingYear,
+          kilometersDriven,
+          ownersCount,
+          condition,
+        },
+        cfg
+      );
+      res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** GET /bikes/admin/pricing-config */
+  public static async adminGetPricingConfig(_req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const cfg = await getOrCreateBikePricingConfig();
+      res.status(200).json({ success: true, data: cfg });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** PUT /bikes/admin/pricing-config */
+  public static async adminUpdatePricingConfig(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const cfg = await getOrCreateBikePricingConfig();
+      const body = req.body || {};
+      if (body.ageDepreciation) cfg.ageDepreciation = { ...cfg.ageDepreciation, ...body.ageDepreciation };
+      if (body.kmDepreciation) cfg.kmDepreciation = { ...cfg.kmDepreciation, ...body.kmDepreciation };
+      if (body.ownerDepreciation) cfg.ownerDepreciation = { ...cfg.ownerDepreciation, ...body.ownerDepreciation };
+      if (body.conditionDeductions) {
+        const { faults, ...rest } = body.conditionDeductions;
+        cfg.conditionDeductions = {
+          ...cfg.conditionDeductions,
+          ...rest,
+          faults: faults ? { ...cfg.conditionDeductions.faults, ...faults } : cfg.conditionDeductions.faults,
+        };
+      }
+      if (body.minFloorPct !== undefined) cfg.minFloorPct = Math.max(5, Math.min(60, Number(body.minFloorPct) || 15));
+      if (body.drivexAutoSyncEnabled !== undefined) cfg.drivexAutoSyncEnabled = Boolean(body.drivexAutoSyncEnabled);
+      if (body.drivexPriceMultiplierPct !== undefined) {
+        cfg.drivexPriceMultiplierPct = Math.max(40, Math.min(150, Number(body.drivexPriceMultiplierPct) || 100));
+      }
+      await cfg.save();
+      res.status(200).json({ success: true, data: cfg });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /bikes/admin/drivex-scan */
+  public static async adminDrivexScan(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const apply = req.body?.apply !== false;
+      const importNew = Boolean(req.body?.importNew);
+      const result = await runDrivexSync({ apply, importNew });
+      res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** PATCH /bikes/admin/models/:id/price */
+  public static async adminUpdateModelPrice(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(id)) return next(new AppError('Model not found.', 404));
+      const newPrice = Math.max(0, Math.round(Number(req.body?.basePrice) || 0));
+      const doc = await BikeModel.findById(id);
+      if (!doc) return next(new AppError('Model not found.', 404));
+      const prevPrice = Number(doc.basePrice || 0);
+      if (prevPrice !== newPrice) {
+        doc.priceHistory.push({
+          date: new Date(),
+          source: 'ADMIN',
+          previousPrice: prevPrice,
+          newPrice,
+          note: req.body?.note ? String(req.body.note).trim() : 'Manual admin update',
+        });
+        if (doc.priceHistory.length > 30) doc.priceHistory = doc.priceHistory.slice(-30);
+        doc.basePrice = newPrice;
+        await doc.save();
+      }
+      res.status(200).json({ success: true, data: doc });
     } catch (err) {
       next(err);
     }

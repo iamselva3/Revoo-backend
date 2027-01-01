@@ -10,6 +10,7 @@ const bikeAdmin = [authenticateAdmin, requireAdminRoles(AdminRole.ADMIN)];
 router.get('/brands', BikeController.getBrands);
 router.get('/brands/:brandId/models', BikeController.getModelsByBrand);
 router.get('/models/search', BikeController.searchModels);
+router.post('/estimate', BikeController.estimatePrice);
 router.post('/inquiries', BikeController.submitEnquiry);
 
 // Admin endpoints
@@ -18,6 +19,10 @@ router.patch('/admin/inquiries/:id', ...bikeAdmin, BikeController.adminUpdateEnq
 router.get('/admin/models', ...bikeAdmin, BikeController.adminListModels);
 router.post('/admin/brands', ...bikeAdmin, BikeController.adminCreateBrand);
 router.post('/admin/models', ...bikeAdmin, BikeController.adminCreateModel);
+router.patch('/admin/models/:id/price', ...bikeAdmin, BikeController.adminUpdateModelPrice);
 router.delete('/admin/models/:id', ...bikeAdmin, BikeController.adminDeleteModel);
+router.get('/admin/pricing-config', ...bikeAdmin, BikeController.adminGetPricingConfig);
+router.put('/admin/pricing-config', ...bikeAdmin, BikeController.adminUpdatePricingConfig);
+router.post('/admin/drivex-scan', ...bikeAdmin, BikeController.adminDrivexScan);
 
 export default router;
