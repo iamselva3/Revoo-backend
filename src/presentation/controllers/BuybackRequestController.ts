@@ -272,14 +272,16 @@ export class BuybackRequestController {
       const isGuest = !userId;
       const rawNameInput = rawBody.pickupAddress?.fullName ?? rawBody.customer?.fullName;
       const rawPhoneInput = rawBody.pickupAddress?.phone ?? rawBody.customer?.phone ?? rawBody.phone;
-      const normalizedPrimaryPhone = normalizeIndianMobile(rawPhoneInput);
+      const normalizedPrimaryPhone =
+        normalizeIndianMobile(rawPhoneInput) || normalizeIndianMobile(req.user?.phone);
+
+      if (!normalizedPrimaryPhone) {
+        return next(new AppError('Please enter a valid 10-digit mobile number.', 400));
+      }
 
       if (isGuest) {
         if (typeof rawNameInput !== 'string' || !rawNameInput.trim()) {
           return next(new AppError('Please enter your full name.', 400));
-        }
-        if (!normalizedPrimaryPhone) {
-          return next(new AppError('Please enter a valid 10-digit mobile number.', 400));
         }
         if (!pickupAddress.area) {
           return next(new AppError('Please enter your area / locality and complete pickup address.', 400));
@@ -291,32 +293,18 @@ export class BuybackRequestController {
         (req.user as any)?.fullName ||
         req.user?.email ||
         'Valued Customer';
-      const customerPhone =
-        normalizedPrimaryPhone ||
-        rawBody.pickupAddress?.phone ||
-        rawBody.customer?.phone ||
-        rawBody.phone ||
-        req.user?.phone ||
-        'N/A';
+      const customerPhone = normalizedPrimaryPhone;
 
-      // For logged-in customers, alternate phone remains optional; for guest bookings, a distinct 10-digit number is mandatory.
+      // Both primary and alternative phone numbers are mandatory for all bookings.
       const alternateInput = rawBody.pickupAddress?.alternatePhone ?? rawBody.customer?.alternatePhone ?? rawBody.alternatePhone;
-      let alternatePhone: string | undefined;
-      if (alternateInput !== undefined && alternateInput !== null && String(alternateInput).trim() !== '') {
-        const normalized = normalizeIndianMobile(alternateInput);
-        if (!normalized) {
-          return next(new AppError('Please enter a valid 10-digit alternative phone number, or leave it empty.', 400));
-        }
-        if (normalized === customerPhone) {
-          if (isGuest) {
-            return next(new AppError('Alternative phone number must be different from your primary phone number.', 400));
-          }
-        } else {
-          alternatePhone = normalized;
-        }
-      } else if (isGuest) {
-        return next(new AppError('Please enter an alternative 10-digit phone number.', 400));
+      const normalizedAlt = normalizeIndianMobile(alternateInput);
+      if (!normalizedAlt) {
+        return next(new AppError('Please enter a valid 10-digit alternative phone number.', 400));
       }
+      if (normalizedAlt === customerPhone) {
+        return next(new AppError('Alternative phone number must be different from your primary phone number.', 400));
+      }
+      const alternatePhone = normalizedAlt;
 
       const rawEmailInput = rawBody.pickupAddress?.email ?? rawBody.customer?.email ?? rawBody.email;
       const trimmedInputEmail = typeof rawEmailInput === 'string' ? rawEmailInput.trim().toLowerCase() : '';
